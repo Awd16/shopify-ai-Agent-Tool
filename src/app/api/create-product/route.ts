@@ -1,21 +1,42 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { shopifyAdminRequest } from "@/src/lib/shopify"; // or "../../../lib/shopify"
 
+function buildVariants(
+  price: string,
+  colors: string[],
+  sizes: string[]
+): Array<{
+  option1?: string;
+  option2?: string;
+  price: string;
+}> {
+  const cleanPrice = String(price || "89.99").trim();
+  const colorList =
+    Array.isArray(colors) && colors.length > 0 ? colors : ["Default"];
+  const hasRealSizes =
+    Array.isArray(sizes) && sizes.length > 0 && sizes[0] !== "Standard";
 
-export async function GET() {
-  const storeDomain = process.env.SHOPIFY_STORE_DOMAIN || "brotherhood-f5g25mtk.myshopify.com";
-  const token = process.env.SHOPIFY_ADMIN_API_ACCESS_TOKEN;
+  if (!hasRealSizes) {
+    return colorList.map((color) => ({
+      option1: color,
+      price: cleanPrice,
+    }));
+  }
 
-  const res = await fetch(`https://${storeDomain}/admin/api/2024-01/products.json?status=active`, {
-    headers: {
-      "X-Shopify-Access-Token": token || "",
-    },
-    cache: "no-store", // Hamesha fresh products layega
-  });
-
-  const data = await res.json();
-  return NextResponse.json({ products: data.products || [] });
+  const variants: Array<{ option1: string; option2: string; price: string }> = [];
+  for (const color of colorList) {
+    for (const size of sizes) {
+      variants.push({
+        option1: color,
+        option2: size,
+        price: cleanPrice,
+      });
+    }
+  }
+  return variants;
 }
-export async function POST(req: Request) {
+
+export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const {
@@ -28,116 +49,74 @@ export async function POST(req: Request) {
       sizes = [],
     } = body;
 
-    const storeDomain =
-      process.env.SHOPIFY_STORE_DOMAIN?.replace(/"/g, "").trim() ||
-      "brotherhood-f5g25mtk.myshopify.com";
-
-    // Direct token priority (shpua_ or shpat_)
-    const accessToken =
-      process.env.SHOPIFY_ADMIN_API_ACCESS_TOKEN?.replace(/"/g, "").trim() ||
-      process.env.SHOPIFY_ADMIN_ACCESS_TOKEN?.replace(/"/g, "").trim();
-
-    if (!accessToken) {
+    if (!title || !String(title).trim()) {
       return NextResponse.json(
-        { error: "Shopify Admin Access Token missing in .env.local" },
-        { status: 500 }
+        { success: false, error: "Product title is required" },
+        { status: 400 }
       );
     }
 
-    const cleanTitle = title || "Modern Product";
-    const autoImage = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-      cleanTitle +
-        " isolated commercial product shot on white background, no human face, studio product photography, clean 4k"
-    )}?width=800&height=800&nologo=true`;
+    const hasRealSizes =
+      Array.isArray(sizes) && sizes.length > 0 && sizes[0] !== "Standard";
 
-    const finalImageSrc =
-      imageUrl && imageUrl.trim() !== "" ? imageUrl : autoImage;
+    const options = hasRealSizes
+      ? [{ name: "Color" }, { name: "Size" }]
+      : [{ name: "Color" }];
 
-    // 🎨 Prepare Options & Variants Structure for Shopify
-    const finalColors = colors.length > 0 ? colors : ["Default"];
-    const hasMultipleSizes =
-      sizes.length > 0 &&
-      !(sizes.length === 1 && (sizes[0] === "Standard" || sizes[0] === "One Size"));
+    const variants = buildVariants(price, colors, sizes);
 
-    const options = [];
-    options.push({ name: "Color", values: finalColors });
-    if (hasMultipleSizes) {
-      options.push({ name: "Size", values: sizes });
-    }
-
-    // Build combinations of variants
-    const variants = [];
-    if (hasMultipleSizes) {
-      for (const col of finalColors) {
-        for (const sz of sizes) {
-          variants.push({
-            option1: col,
-            option2: sz,
-            price: String(price || "89.99"),
-            requires_shipping: true,
-          });
-        }
-      }
-    } else {
-      for (const col of finalColors) {
-        variants.push({
-          option1: col,
-          price: String(price || "89.99"),
-          requires_shipping: true,
-        });
-      }
-    }
-
-    const shopifyUrl = `https://${storeDomain}/admin/api/2024-01/products.json`;
-
-    const productPayload = {
+    const payload: Record<string, any> = {
       product: {
-        title: cleanTitle,
-        body_html:
-          description || "<p>Premium product crafted with high quality standards.</p>",
-        product_type: category || "Gadgets",
-        status: "active",              // Direct Active
-        published_scope: "global",      // Live on online store
-        options: options,
-        variants: variants,
-        images: [
-          {
-            src: finalImageSrc,
-          },
-        ],
+        title: String(title).trim(),
+        body_html: description ? `<p>${String(description)}</p>` : "",
+        product_type: category || "General",
+        status: "active",
+        options,
+        variants,
       },
     };
 
-    const res = await fetch(shopifyUrl, {
+    if (
+      typeof imageUrl === "string" &&
+      (imageUrl.startsWith("https://") || imageUrl.startsWith("http://"))
+    ) {
+      payload.product.images = [{ src: imageUrl }];
+    }
+
+    const res = await shopifyAdminRequest("/products.json", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Shopify-Access-Token": accessToken,
-      },
-      body: JSON.stringify(productPayload),
+      body: JSON.stringify(payload),
     });
 
     const data = await res.json();
 
-    if (!res.ok) {
-      console.error("❌ Shopify API Rejection:", data);
+    if (!res.ok || !data.product) {
       return NextResponse.json(
-        { error: data.errors || "Failed to publish to Shopify" },
-        { status: res.status }
+        {
+          success: false,
+          error: data.errors || data.error || "Failed to publish product to Shopify",
+        },
+        { status: res.status || 500 }
       );
     }
 
-    console.log("✅ Product & Variants Listed Successfully:", data.product.id);
+    const createdProduct = data.product;
 
     return NextResponse.json({
       success: true,
-      product: data.product,
-      productId: data.product.id,
-      variantCount: data.product.variants?.length || 1,
-      imageUrl: data.product.images?.[0]?.src || finalImageSrc,
+      productId: createdProduct.id,
+      variantCount: Array.isArray(createdProduct.variants)
+        ? createdProduct.variants.length
+        : variants.length,
+      product: createdProduct,
     });
   } catch (error: any) {
-    console.error("❌ Server Error:", error.message);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(
+      {
+        success: false,
+        error: error?.message || "Server error creating product",
+      },
+      { status: 500 }
+    );
   }
 }

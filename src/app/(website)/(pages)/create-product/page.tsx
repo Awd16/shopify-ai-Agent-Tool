@@ -102,26 +102,15 @@ export default function CreateProductPage() {
       );
 
       // 🎯 Smart Studio Product Photography Resolver (Zero Rate Limit & Instant 4K)
-      const q = (formattedTitle + " " + prompt + " " + detectedCat).toLowerCase();
-      let studioImage = "https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=800&auto=format&fit=crop&q=80"; // Default Minimal Tech
+    // Universal Dynamic AI Studio Photo (Works for ANY product keyword)
+const seed = Math.floor(Math.random() * 1000000);
+const imagePrompt = `${formattedTitle}, isolated commercial studio product photography on a clean solid white background, centered, single product, ultra sharp, no text, no watermark`;
+const studioImage = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+  imagePrompt
+)}?width=800&height=800&nologo=true&model=flux&seed=${seed}`;
 
-      if (q.includes("earbud") || q.includes("airpod") || q.includes("buds")) {
-        studioImage = "https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=800&auto=format&fit=crop&q=80"; // Studio Earbuds
-      } else if (q.includes("headphone") || q.includes("audio") || q.includes("headset")) {
-        studioImage = "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=800&auto=format&fit=crop&q=80"; // Studio Headphones
-      } else if (q.includes("shoe") || q.includes("sneaker") || q.includes("running") || q.includes("boot") || q.includes("footwear")) {
-        studioImage = "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=800&auto=format&fit=crop&q=80"; // Studio Sneakers
-      } else if (q.includes("hoodie") || q.includes("jacket") || q.includes("shirt") || q.includes("cotton") || q.includes("apparel")) {
-        studioImage = "https://images.unsplash.com/photo-1556905055-8f358a7a47b2?w=800&auto=format&fit=crop&q=80"; // Studio Hoodie
-      } else if (q.includes("watch") || q.includes("tracker") || q.includes("wearable")) {
-        studioImage = "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=800&auto=format&fit=crop&q=80"; // Smart Watch
-      } else if (q.includes("glove")) {
-        studioImage = "https://images.unsplash.com/photo-1584824486509-112e4181ff6b?w=800&auto=format&fit=crop&q=80"; // Winter Gloves
-      } else if (q.includes("snowboard") || q.includes("ski")) {
-        studioImage = "https://images.unsplash.com/photo-1551698618-1dfe5d97d256?w=800&auto=format&fit=crop&q=80"; // Snowboard
-      }
+setProductImage(studioImage);
 
-      setProductImage(studioImage);
     } catch (err: any) {
       alert("AI Generation failed: " + err.message);
     } finally {
