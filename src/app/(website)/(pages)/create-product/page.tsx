@@ -213,6 +213,13 @@ setProductImage(studioImage);
               Enter product idea — AI selects Title, Description, Studio Image, Colors, and Sizes automatically.
             </p>
           </div>
+
+          <Link
+  href="/keywords"
+  className="px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 transition"
+>
+  Keyword Research
+</Link>
           <Link
             href="/"
             className="text-xs text-slate-400 hover:text-white px-3 py-1.5 rounded-xl border border-slate-800 hover:bg-slate-900 transition"

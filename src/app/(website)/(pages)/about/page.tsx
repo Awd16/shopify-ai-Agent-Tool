@@ -1,41 +1,55 @@
 export default function AboutPage() {
-  const stack = [
-    { title: "Frontend Framework", detail: "Next.js 16 (App Router), React 19, TypeScript" },
-    { title: "Styling & Layout", detail: "Tailwind CSS v4 (SaaS Slate-950 Aesthetic)" },
-    { title: "AI Model Layer", detail: "Google Gemini API with Function/Tool Declarations" },
-    { title: "E-Commerce Core", detail: "Shopify Admin GraphQL API & Cart Permalinks" },
+  const highlights = [
+    {
+      title: "AI-Guided Shopping",
+      detail:
+        "Helps customers discover products quickly, compare options, and place orders smoothly.",
+    },
+    {
+      title: "Unified Store Operations",
+      detail:
+        "Keeps catalog management, orders, analytics, and automation under one dark, distraction-free workspace.",
+    },
+    {
+      title: "Role-Based Access",
+      detail:
+        "Separates public customer pages and purchasing from restricted store administration.",
+    },
   ];
 
   return (
-    <div className="max-w-5xl mx-auto px-6 py-10 space-y-8">
-      <div className="space-y-2 border-b border-slate-800 pb-5">
-        <span className="text-xs font-semibold px-2.5 py-0.5 bg-blue-950 text-blue-400 border border-blue-800 rounded">
-          Academic Overview
-        </span>
-        <h1 className="text-3xl font-extrabold text-white">About This Project</h1>
-        <p className="text-xs text-slate-400 max-w-2xl">
-          An enterprise-grade autonomous store management suite designed to connect large language models with modern headless e-commerce.
-        </p>
-      </div>
+    <main className="min-h-screen bg-[#070b0a] text-zinc-100">
+      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 space-y-8">
+        <section className="rounded-2xl border border-white/[0.08] bg-gradient-to-br from-[#0e1814] via-[#0c1210] to-[#080d0b] p-6 sm:p-10">
+          <span className="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
+            About Platform
+          </span>
+          <h1 className="mt-4 text-3xl font-bold tracking-tight text-white sm:text-4xl">
+            Built for Fast, Intelligent Commerce
+          </h1>
+          <p className="mt-3 max-w-2xl text-sm leading-relaxed text-zinc-400 sm:text-base">
+            Our platform pairs conversational AI with connected storefront
+            workflows so shoppers get immediate answers while store owners manage
+            operations cleanly.
+          </p>
+        </section>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {stack.map((s, idx) => (
-          <div key={idx} className="bg-slate-900 border border-slate-800 p-5 rounded-xl space-y-1">
-            <p className="text-xs text-emerald-400 font-semibold">{s.title}</p>
-            <p className="text-sm font-bold text-white">{s.detail}</p>
-          </div>
-        ))}
+        <section className="grid grid-cols-1 gap-5 md:grid-cols-3">
+          {highlights.map((item) => (
+            <div
+              key={item.title}
+              className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-6 space-y-2.5"
+            >
+              <h2 className="text-base font-semibold text-white">
+                {item.title}
+              </h2>
+              <p className="text-xs leading-relaxed text-zinc-400 sm:text-sm">
+                {item.detail}
+              </p>
+            </div>
+          ))}
+        </section>
       </div>
-
-      <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl space-y-3">
-        <h2 className="text-sm font-bold text-white">Core Architectural Flow</h2>
-        <ol className="text-xs text-slate-400 space-y-2 list-decimal list-inside">
-          <li>Shopper interacts via natural language in the Customer Shopping Assistant.</li>
-          <li>System routes query through Gemini with tool-calling schemas for inventory searches.</li>
-          <li>GraphQL queries pull live variants, prices, and stock numbers.</li>
-          <li>Assistant generates direct 1-click cart permalinks leading straight to checkout.</li>
-        </ol>
-      </div>
-    </div>
+    </main>
   );
 }

@@ -1,131 +1,118 @@
 "use client";
 
-import React, { useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ADMIN_EMAIL, isAzibAdmin } from "../../../../lib/auth-role";
+
+const DEFAULT_STORE_DOMAIN =
+  process.env.NEXT_PUBLIC_SHOPIFY_STORE_DOMAIN ||
+  "brotherhood-f5g25mtk.myshopify.com";
 
 export default function LoginPage() {
   const router = useRouter();
 
-  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
 
-  // ==========================================
-  // CONFIG: YOUR ADMIN EMAILS
-  // ==========================================
-  const ADMIN_EMAILS = [
-    "azibbutt94@gmail.com",
-    "azib@gmail.com",
-    "admin@shopifyai.com",
-  ];
-
-  const handleSubmit = (e: React.FormEvent) => {
+  function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setError("");
 
-    if (!email.trim() || !password.trim()) {
-      setError("Please provide both email and password.");
+    const normalizedEmail = email.trim().toLowerCase();
+    const trimmedPassword = password.trim();
+    const rawUser = localStorage.getItem("user");
+
+    if (!rawUser) {
+      setError("No account found. Please register first.");
       return;
     }
 
-    setIsLoading(true);
+    let parsedUser: {
+      name?: string;
+      email?: string;
+      password?: string;
+      storeDomain?: string;
+    };
 
-    setTimeout(() => {
-      // 1. Calculate Display Name
-      const rawDerivedName = email.split("@")[0] || "User";
-      const finalName =
-        name.trim() ||
-        rawDerivedName.charAt(0).toUpperCase() + rawDerivedName.slice(1);
+    try {
+      parsedUser = JSON.parse(rawUser);
+    } catch {
+      setError("Stored account data is invalid. Please register again.");
+      return;
+    }
 
-      // 2. Check if this is the ADMIN logging in
-      const lowerEmail = email.toLowerCase().trim();
-      const isAdminUser =
-        ADMIN_EMAILS.includes(lowerEmail) ||
-        lowerEmail.includes("admin") ||
-        lowerEmail.includes("azib");
+    const storedEmail = (parsedUser.email || "").trim().toLowerCase();
+    const storedPassword = (parsedUser.password || "").trim();
+    const storedName = (parsedUser.name || "").trim();
 
-      // 3. Save Session to localStorage
-      localStorage.setItem("is_logged_in", "true");
-      localStorage.setItem("is_admin", isAdminUser ? "true" : "false");
-      localStorage.setItem("user_name", finalName);
+    if (storedEmail !== normalizedEmail || storedPassword !== trimmedPassword) {
+      setError("Invalid email or password.");
+      return;
+    }
 
-      // Dispatch storage event so layout updates immediately
-      window.dispatchEvent(new Event("storage"));
+    const isAdminUser =
+      normalizedEmail === ADMIN_EMAIL.toLowerCase() ||
+      isAzibAdmin({ name: storedName, email: storedEmail });
 
-      setIsLoading(false);
+    const resolvedDomain =
+      (parsedUser.storeDomain || "").trim() || DEFAULT_STORE_DOMAIN;
 
-      // 4. Smart Redirect
-      if (isAdminUser) {
-        // Admin gets redirected to Create Product / Merchant Dashboard
-        window.location.href = "/create-product";
-      } else {
-        // Normal visitor gets redirected to AI Chatbot (to shop & order)
-        window.location.href = "/ai-chatbot";
-      }
-    }, 600);
-  };
+    localStorage.setItem(
+      "user",
+      JSON.stringify({
+        name: storedName || (isAdminUser ? "Azib Butt" : "User"),
+        email: storedEmail,
+        password: storedPassword,
+        storeDomain: resolvedDomain,
+        role: isAdminUser ? "admin" : "customer",
+      })
+    );
+    localStorage.setItem("is_logged_in", "true");
+    localStorage.setItem("isLoggedIn", "true");
+    localStorage.setItem("is_admin", isAdminUser ? "true" : "false");
+    localStorage.setItem("user_name", storedName || (isAdminUser ? "Azib Butt" : "User"));
+    localStorage.setItem("user_email", storedEmail);
+    window.dispatchEvent(new Event("storage"));
+
+    router.push("/ai-chatbot");
+  }
 
   return (
-    <div className="min-h-screen bg-[#070b19] text-slate-100 flex items-center justify-center p-4 font-sans">
-      <div className="w-full max-w-md bg-[#0c142b]/90 border border-slate-800 rounded-3xl p-8 shadow-2xl space-y-6">
-        {/* Brand / Title */}
-        <div className="text-center space-y-2">
-          <div className="inline-flex w-12 h-12 rounded-2xl bg-gradient-to-tr from-emerald-500 to-blue-600 items-center justify-center text-xl shadow-lg mb-1">
-            🛍️
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">
-            Welcome to Shopify<span className="text-emerald-400">AI</span>
-          </h1>
-          <p className="text-xs text-slate-400">
-            Sign in to access your dashboard or shop via AI Chatbot
+    <div className="min-h-[80vh] flex items-center justify-center px-4 py-12 bg-[#070b0a] text-zinc-100">
+      <div className="max-w-md w-full bg-[#0c1210] border border-zinc-800 p-8 rounded-2xl shadow-xl space-y-6">
+        <div className="text-center space-y-1">
+          <h1 className="text-2xl font-bold text-white">Sign In</h1>
+          <p className="text-xs text-zinc-400">
+            Enter your email and password to access your account
           </p>
         </div>
 
-        {/* Error Alert */}
         {error && (
-          <div className="p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs rounded-xl text-center">
+          <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-200 text-center">
             {error}
           </div>
         )}
 
-        {/* Login Form */}
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Optional Display Name */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-300">
-              Your Name <span className="text-slate-500 text-[11px]">(Shows in "Hi, [Name]")</span>
-            </label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Your First Name"
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-500"
-            />
-          </div>
-
-          {/* Email */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-300">
-              Email Address <span className="text-emerald-400">*</span>
+        <form onSubmit={handleLogin} className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-zinc-400 mb-1">
+              Email Address
             </label>
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="your-email@example.com"
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-500"
+              placeholder="azibbutt94@gmail.com"
+              className="w-full rounded-xl bg-[#070b0a] border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
             />
           </div>
 
-          {/* Password */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-300">
-              Password <span className="text-emerald-400">*</span>
+          <div>
+            <label className="block text-xs font-medium text-zinc-400 mb-1">
+              Password
             </label>
             <input
               type="password"
@@ -133,35 +120,27 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-500"
+              className="w-full rounded-xl bg-[#070b0a] border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
             />
           </div>
 
-          {/* Submit Button */}
           <button
             type="submit"
-            disabled={isLoading}
-            className="w-full py-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shadow-lg shadow-emerald-500/20 disabled:opacity-50 mt-2"
+            className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm transition"
           >
-            {isLoading ? "Signing in..." : "Sign In to Account"}
+            Sign In
           </button>
         </form>
 
-        {/* Roles Hint Box */}
-        <div className="bg-slate-950/80 border border-slate-800/80 rounded-2xl p-4 text-[11px] text-slate-400 space-y-1.5">
-          <div className="font-bold text-slate-300 flex items-center gap-1.5">
-            <span>ℹ️</span> How it works:
-          </div>
-          
-      
-        </div>
-
-        {/* Footer */}
-        <div className="text-center text-xs text-slate-500">
-          <Link href="/" className="hover:text-emerald-400 transition">
-            ← Back to Home
+        <p className="text-center text-xs text-zinc-400">
+          Don&apos;t have an account?{" "}
+          <Link
+            href="/register"
+            className="text-emerald-400 hover:underline font-medium"
+          >
+            Create account
           </Link>
-        </div>
+        </p>
       </div>
     </div>
   );
