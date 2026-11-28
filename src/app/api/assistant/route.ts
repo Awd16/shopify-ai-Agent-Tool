@@ -11,7 +11,6 @@ type AssistantPayload = BasePayload &
   (
     | { type: "store_overview" }
     | { type: "recent_orders"; limit?: number }
-    | { type: "catalog_products"; query?: string; limit?: number }
     | { type: "list_products"; query?: string; limit?: number }
     | { type: "get_product"; productId: string | number }
     | {
@@ -26,8 +25,6 @@ type AssistantPayload = BasePayload &
           status?: "active" | "draft" | "archived";
           price?: string;
           compare_at_price?: string | null;
-          sku?: string;
-          barcode?: string;
           inventory_quantity?: number;
         };
       }
@@ -35,12 +32,6 @@ type AssistantPayload = BasePayload &
         type: "apply_product_discount";
         productId: string | number;
         percentOff: number;
-      }
-    | {
-        type: "create_discount_code";
-        code: string;
-        percentOff: number;
-        title?: string;
       }
     | {
         type: "delete_product";
@@ -51,70 +42,28 @@ type AssistantPayload = BasePayload &
         type: "purchase_order";
         productId?: string | number;
         productQuery?: string;
+        productTitle?: string;
         quantity?: number;
         customerEmail?: string;
       }
   );
 
-const CUSTOMER_ALLOWED_TYPES = new Set<AssistantPayload["type"]>([
-  "catalog_products",
-  "purchase_order",
-]);
-
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as AssistantPayload & {
-  userEmail?: string;
-  userName?: string;
-};
+    const body = (await req.json()) as AssistantPayload;
+    const isAdmin = body.role === "admin";
 
-const ADMIN_EMAIL = "azibbutt94@gmail.com"; 
-
-function isAzibAdmin(user?: { name?: string | null; email?: string | null } | null): boolean {
-  if (!user) return false;
-  const email = (user.email || "").trim().toLowerCase();
-  const name = (user.name || "").trim().toLowerCase();
-
-  return email === ADMIN_EMAIL.toLowerCase() || name === "azib butt";
-}
+    if (!isAdmin && body.type !== "purchase_order" && body.type !== "list_products") {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Access restricted: non-admin users can only browse products or place an order.",
+        },
+        { status: 403 }
+      );
+    }
 
     switch (body.type) {
-      case "catalog_products": {
-        const limit = Math.min(Math.max(Number(body.limit) || 20, 1), 50);
-        const res = await shopifyAdminRequest(`/products.json?status=active&limit=${limit}`, {
-          method: "GET",
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          return NextResponse.json(
-            { success: false, error: data.errors || data.error || "Failed to load catalog" },
-            { status: res.status }
-          );
-        }
-
-        let products = Array.isArray(data.products) ? data.products : [];
-        const q = (body.query || "").trim().toLowerCase();
-        if (q) {
-          products = products.filter((p: { title?: string; product_type?: string }) =>
-            `${p.title || ""} ${p.product_type || ""}`.toLowerCase().includes(q)
-          );
-        }
-
-        const catalog = products.map(
-          (p: {
-            id: number;
-            title: string;
-            variants?: Array<{ price?: string }>;
-          }) => ({
-            id: p.id,
-            title: p.title,
-            price: p.variants?.[0]?.price || "0.00",
-          })
-        );
-
-        return NextResponse.json({ success: true, products: catalog });
-      }
-
       case "store_overview": {
         const [shopRes, productsRes, ordersRes] = await Promise.all([
           shopifyAdminRequest("/shop.json", { method: "GET" }),
@@ -129,8 +78,12 @@ function isAzibAdmin(user?: { name?: string | null; email?: string | null } | nu
         const products = Array.isArray(productsData.products) ? productsData.products : [];
         const orders = Array.isArray(ordersData.orders) ? ordersData.orders : [];
 
-        const activeCount = products.filter((p: { status?: string }) => p.status === "active").length;
-        const draftCount = products.filter((p: { status?: string }) => p.status === "draft").length;
+        const activeCount = products.filter(
+          (p: { status?: string }) => p.status === "active"
+        ).length;
+        const draftCount = products.filter(
+          (p: { status?: string }) => p.status === "draft"
+        ).length;
 
         return NextResponse.json({
           success: true,
@@ -163,7 +116,9 @@ function isAzibAdmin(user?: { name?: string | null; email?: string | null } | nu
 
       case "list_products": {
         const limit = Math.min(Math.max(Number(body.limit) || 25, 1), 50);
-        const res = await shopifyAdminRequest(`/products.json?limit=${limit}`, { method: "GET" });
+        const res = await shopifyAdminRequest(`/products.json?limit=${limit}`, {
+          method: "GET",
+        });
         const data = await res.json();
         if (!res.ok) {
           return NextResponse.json(
@@ -173,14 +128,27 @@ function isAzibAdmin(user?: { name?: string | null; email?: string | null } | nu
         }
 
         let products = Array.isArray(data.products) ? data.products : [];
+        if (!isAdmin) {
+          products = products.filter(
+            (p: { status?: string }) => !p.status || p.status === "active"
+          );
+        }
+
         const q = (body.query || "").trim().toLowerCase();
         if (q) {
           products = products.filter(
-            (p: { id?: number | string; title?: string; product_type?: string; status?: string }) =>
+            (p: {
+              id?: number | string;
+              title?: string;
+              product_type?: string;
+              status?: string;
+              tags?: string;
+            }) =>
               String(p.id || "").includes(q) ||
               (p.title || "").toLowerCase().includes(q) ||
               (p.product_type || "").toLowerCase().includes(q) ||
-              (p.status || "").toLowerCase().includes(q)
+              (p.status || "").toLowerCase().includes(q) ||
+              (p.tags || "").toLowerCase().includes(q)
           );
         }
 
@@ -190,7 +158,10 @@ function isAzibAdmin(user?: { name?: string | null; email?: string | null } | nu
       case "get_product": {
         const id = String(body.productId || "").trim();
         if (!id) {
-          return NextResponse.json({ success: false, error: "Product ID is required" }, { status: 400 });
+          return NextResponse.json(
+            { success: false, error: "Product ID is required" },
+            { status: 400 }
+          );
         }
         const res = await shopifyAdminRequest(`/products/${id}.json`, { method: "GET" });
         const data = await res.json();
@@ -230,24 +201,19 @@ function isAzibAdmin(user?: { name?: string | null; email?: string | null } | nu
 
         if (body.updates.title !== undefined) productPayload.title = body.updates.title;
         if (body.updates.body_html !== undefined) productPayload.body_html = body.updates.body_html;
-        if (body.updates.product_type !== undefined)
+        if (body.updates.product_type !== undefined) {
           productPayload.product_type = body.updates.product_type;
+        }
         if (body.updates.vendor !== undefined) productPayload.vendor = body.updates.vendor;
         if (body.updates.tags !== undefined) productPayload.tags = body.updates.tags;
         if (body.updates.status !== undefined) productPayload.status = body.updates.status;
 
         const hasPriceUpdate = body.updates.price !== undefined;
         const hasCompareUpdate = body.updates.compare_at_price !== undefined;
-        const hasSkuUpdate = body.updates.sku !== undefined;
-        const hasBarcodeUpdate = body.updates.barcode !== undefined;
         const hasInventoryUpdate = body.updates.inventory_quantity !== undefined;
 
         if (
-          (hasPriceUpdate ||
-            hasCompareUpdate ||
-            hasSkuUpdate ||
-            hasBarcodeUpdate ||
-            hasInventoryUpdate) &&
+          (hasPriceUpdate || hasCompareUpdate || hasInventoryUpdate) &&
           Array.isArray(existingProduct.variants)
         ) {
           productPayload.variants = existingProduct.variants.map(
@@ -255,20 +221,17 @@ function isAzibAdmin(user?: { name?: string | null; email?: string | null } | nu
               id: number;
               price: string;
               compare_at_price?: string | null;
-              sku?: string | null;
-              barcode?: string | null;
               inventory_quantity?: number;
             }) => {
               const nextVariant: Record<string, unknown> = { id: v.id };
               if (hasPriceUpdate) nextVariant.price = String(body.updates.price);
               if (hasCompareUpdate) {
                 nextVariant.compare_at_price =
-                  body.updates.compare_at_price === "" || body.updates.compare_at_price === null
+                  body.updates.compare_at_price === "" ||
+                  body.updates.compare_at_price === null
                     ? null
                     : String(body.updates.compare_at_price);
               }
-              if (hasSkuUpdate) nextVariant.sku = body.updates.sku;
-              if (hasBarcodeUpdate) nextVariant.barcode = body.updates.barcode;
               if (hasInventoryUpdate) {
                 nextVariant.inventory_quantity = Number(body.updates.inventory_quantity);
               }
@@ -301,7 +264,7 @@ function isAzibAdmin(user?: { name?: string | null; email?: string | null } | nu
           return NextResponse.json(
             {
               success: false,
-              error: "Provide a valid product ID and percentage discount between 1 and 99.",
+              error: "Provide a valid productId and percentOff between 1 and 99.",
             },
             { status: 400 }
           );
@@ -358,85 +321,23 @@ function isAzibAdmin(user?: { name?: string | null; email?: string | null } | nu
         });
       }
 
-      case "create_discount_code": {
-        const code = String(body.code || "")
-          .trim()
-          .toUpperCase();
-        const percentOff = Number(body.percentOff);
-
-        if (!code || Number.isNaN(percentOff) || percentOff <= 0 || percentOff > 100) {
-          return NextResponse.json(
-            { success: false, error: "Provide a discount code and percentage (1–100)." },
-            { status: 400 }
-          );
-        }
-
-        const ruleRes = await shopifyAdminRequest("/price_rules.json", {
-          method: "POST",
-          body: JSON.stringify({
-            price_rule: {
-              title: body.title || code,
-              target_type: "line_item",
-              target_selection: "all",
-              allocation_method: "across",
-              value_type: "percentage",
-              value: `-${percentOff}.0`,
-              customer_selection: "all",
-              starts_at: new Date().toISOString(),
-            },
-          }),
-        });
-        const ruleData = await ruleRes.json();
-
-        if (!ruleRes.ok || !ruleData.price_rule?.id) {
-          return NextResponse.json(
-            {
-              success: false,
-              error:
-                ruleData.errors ||
-                ruleData.error ||
-                "Failed to create price rule (check write_discounts scope).",
-            },
-            { status: ruleRes.status || 400 }
-          );
-        }
-
-        const codeRes = await shopifyAdminRequest(
-          `/price_rules/${ruleData.price_rule.id}/discount_codes.json`,
-          {
-            method: "POST",
-            body: JSON.stringify({
-              discount_code: { code },
-            }),
-          }
-        );
-        const codeData = await codeRes.json();
-
-        if (!codeRes.ok) {
-          return NextResponse.json(
-            { success: false, error: codeData.errors || "Failed to create discount code." },
-            { status: codeRes.status }
-          );
-        }
-
-        return NextResponse.json({
-          success: true,
-          discountCode: codeData.discount_code?.code || code,
-          percentOff,
-        });
-      }
-
       case "delete_product": {
         const id = String(body.productId || "").trim();
         if (!id) {
-          return NextResponse.json({ success: false, error: "Product ID is required" }, { status: 400 });
+          return NextResponse.json(
+            { success: false, error: "Product ID is required" },
+            { status: 400 }
+          );
         }
 
         const lookupRes = await shopifyAdminRequest(`/products/${id}.json`, { method: "GET" });
         const lookupData = await lookupRes.json();
         if (!lookupRes.ok || !lookupData.product) {
           return NextResponse.json(
-            { success: false, error: lookupData.errors || lookupData.error || "Product not found" },
+            {
+              success: false,
+              error: lookupData.errors || lookupData.error || "Product not found",
+            },
             { status: lookupRes.status || 404 }
           );
         }
@@ -473,12 +374,17 @@ function isAzibAdmin(user?: { name?: string | null; email?: string | null } | nu
 
       case "purchase_order": {
         const rawId = String(body.productId || "").trim();
-        const query = String(body.productQuery || "").trim().toLowerCase();
+        const query = String(body.productQuery || body.productTitle || "")
+          .trim()
+          .toLowerCase();
         const quantity = Math.max(1, Number(body.quantity) || 1);
 
         if (!rawId && !query) {
           return NextResponse.json(
-            { success: false, error: "Please provide a product name to place an order." },
+            {
+              success: false,
+              error: "Please provide a product name or ID to place an order.",
+            },
             { status: 400 }
           );
         }
@@ -499,18 +405,24 @@ function isAzibAdmin(user?: { name?: string | null; email?: string | null } | nu
             targetProduct = productData.product;
           }
         } else {
-          const listRes = await shopifyAdminRequest("/products.json?status=active&limit=50", {
+          const listRes = await shopifyAdminRequest("/products.json?limit=50", {
             method: "GET",
           });
           const listData = await listRes.json();
           const products = Array.isArray(listData.products) ? listData.products : [];
-          const matches = products.filter((p: { title?: string }) =>
-            (p.title || "").toLowerCase().includes(query)
+
+          const matches = products.filter(
+            (p: { title?: string; status?: string }) =>
+              (p.status === "active" || !p.status) &&
+              (p.title || "").toLowerCase().includes(query)
           );
 
           if (matches.length === 0) {
             return NextResponse.json(
-              { success: false, error: `No active product matched "${body.productQuery}".` },
+              {
+                success: false,
+                error: `No active product matched "${body.productQuery || body.productTitle}".`,
+              },
               { status: 404 }
             );
           }
@@ -519,14 +431,18 @@ function isAzibAdmin(user?: { name?: string | null; email?: string | null } | nu
             const optionsList = matches
               .slice(0, 5)
               .map(
-                (m: { title?: string; variants?: Array<{ price?: string }> }) =>
-                  `• ${m.title} ($${m.variants?.[0]?.price || "0.00"})`
+                (m: { title?: string; variants?: Array<{ price?: string }> }) => {
+                  const price = m.variants?.[0]?.price
+                    ? ` ($${m.variants[0].price})`
+                    : "";
+                  return `• ${m.title}${price}`;
+                }
               )
               .join("\n");
 
             return NextResponse.json({
               success: false,
-              error: `Multiple products matched "${body.productQuery}". Please specify the exact name:\n${optionsList}`,
+              error: `Multiple products matched "${body.productQuery || body.productTitle}". Please specify the exact product name:\n${optionsList}`,
             });
           }
 
@@ -568,15 +484,29 @@ function isAzibAdmin(user?: { name?: string | null; email?: string | null } | nu
           );
         }
 
+        const createdOrder = orderData.order;
+        const orderConfirmation = {
+          orderNumber: createdOrder?.order_number ?? createdOrder?.name,
+          orderId: createdOrder?.id,
+          title: targetProduct?.title || "Shopify Order",
+          quantity,
+          total: createdOrder?.total_price
+            ? `${createdOrder.currency || "USD"} ${createdOrder.total_price}`
+            : undefined,
+          checkoutUrl: createdOrder?.order_status_url,
+        };
+
         return NextResponse.json({
           success: true,
+          reply: `Order confirmed ${createdOrder?.name || `#${orderConfirmation.orderNumber || ""}`} — Total: ${orderConfirmation.total || ""}`.trim(),
+          orderConfirmation,
           order: {
-            id: orderData.order?.id,
-            name: orderData.order?.name,
+            id: createdOrder?.id,
+            name: createdOrder?.name,
             productTitle: targetProduct?.title,
             quantity,
-            total_price: orderData.order?.total_price,
-            currency: orderData.order?.currency,
+            total_price: createdOrder?.total_price,
+            currency: createdOrder?.currency,
           },
         });
       }
