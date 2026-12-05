@@ -33,16 +33,16 @@ interface TopSellerStore {
 }
 
 const FALLBACK_SHOPIFY_STORES = [
-  "allbirds.com",
-  "gymshark.com",
-  "fashionnova.com",
+  "skullcandy.com",
   "kith.com",
+  "gymshark.com",
+  "allbirds.com",
   "brooklinen.com",
   "tentree.com",
   "mvmt.com",
   "puravidabracelets.com",
   "ruggable.com",
-  "skullcandy.com",
+  "fashionnova.com",
 ];
 
 function classifyKeyword(phrase: string): KeywordSuggestion {
@@ -98,6 +98,14 @@ async function fetchAutocomplete(query: string): Promise<string[]> {
   }
 }
 
+function cleanDomain(raw: string): string {
+  return raw
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/.*$/, "")
+    .trim()
+    .toLowerCase();
+}
+
 async function discoverStoreDomains(
   seed: string,
   customDomain?: string
@@ -105,15 +113,11 @@ async function discoverStoreDomains(
   const domains = new Set<string>();
 
   if (customDomain) {
-    const cleaned = customDomain
-      .replace(/^https?:\/\//i, "")
-      .replace(/\/.*$/, "")
-      .trim()
-      .toLowerCase();
+    const cleaned = cleanDomain(customDomain);
     if (cleaned) domains.add(cleaned);
   }
 
-  const serpApiKey = process.env.SERPAPI_KEY;
+  const serpApiKey = (process.env.SERPAPI_KEY || "").trim();
   if (serpApiKey) {
     try {
       const q = `"${seed}" site:myshopify.com`;
@@ -132,7 +136,7 @@ async function discoverStoreDomains(
               const host = new URL(item.link).hostname.toLowerCase();
               if (host) domains.add(host);
             } catch {
-              // Skip invalid URLs
+              // Skip invalid URL
             }
           }
         }
@@ -150,6 +154,35 @@ async function discoverStoreDomains(
   return Array.from(domains).slice(0, 8);
 }
 
+async function fetchStoreProductsJson(
+  domain: string,
+  signal: AbortSignal
+): Promise<unknown[]> {
+  const endpoints = [
+    `https://${domain}/collections/all/products.json?sort_by=best-selling&limit=30`,
+    `https://${domain}/products.json?limit=30`,
+  ];
+
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, {
+        signal,
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (Array.isArray(data?.products) && data.products.length > 0) {
+        return data.products;
+      }
+    } catch {
+      // Try next endpoint
+    }
+  }
+
+  return [];
+}
+
 async function fetchStoreBestSellers(
   domain: string,
   seed: string,
@@ -159,16 +192,7 @@ async function fetchStoreBestSellers(
   const timeout = setTimeout(() => controller.abort(), 5000);
 
   try {
-    const url = `https://${domain}/collections/all/products.json?sort_by=best-selling&limit=30`;
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-    });
-    if (!res.ok) return null;
-
-    const data = await res.json();
-    const rawProducts = Array.isArray(data?.products) ? data.products : [];
+    const rawProducts = await fetchStoreProductsJson(domain, controller.signal);
     if (rawProducts.length === 0) return null;
 
     const terms = seed
@@ -183,8 +207,8 @@ async function fetchStoreBestSellers(
       .replace(/[-_]+/g, " ")
       .replace(/\b\w/g, (c) => c.toUpperCase());
 
-    const mapped: DiscoveredProduct[] = rawProducts.map(
-      (p: {
+    const mapped: DiscoveredProduct[] = (
+      rawProducts as Array<{
         id: number | string;
         title?: string;
         handle?: string;
@@ -193,32 +217,32 @@ async function fetchStoreBestSellers(
         tags?: string[] | string;
         variants?: Array<{ price?: string }>;
         images?: Array<{ src?: string }>;
-      }) => {
-        const tagArray = Array.isArray(p.tags)
-          ? p.tags.map((t) => String(t).trim()).filter(Boolean)
-          : typeof p.tags === "string"
-          ? p.tags
-              .split(",")
-              .map((t) => t.trim())
-              .filter(Boolean)
-          : [];
+      }>
+    ).map((p) => {
+      const tagArray = Array.isArray(p.tags)
+        ? p.tags.map((t) => String(t).trim()).filter(Boolean)
+        : typeof p.tags === "string"
+        ? p.tags
+            .split(",")
+            .map((t) => t.trim())
+            .filter(Boolean)
+        : [];
 
-        return {
-          id: p.id,
-          title: p.title || "Untitled Product",
-          price: p.variants?.[0]?.price || "0.00",
-          image: p.images?.[0]?.src || "",
-          productType: p.product_type || "",
-          tags: tagArray,
-          descriptionHtml: p.body_html || "",
-          storeDomain: domain,
-          storeName,
-          productUrl: p.handle
-            ? `https://${domain}/products/${p.handle}`
-            : `https://${domain}`,
-        };
-      }
-    );
+      return {
+        id: p.id,
+        title: p.title || "Untitled Product",
+        price: p.variants?.[0]?.price || "0.00",
+        image: p.images?.[0]?.src || "",
+        productType: p.product_type || "",
+        tags: tagArray,
+        descriptionHtml: p.body_html || "",
+        storeDomain: domain,
+        storeName,
+        productUrl: p.handle
+          ? `https://${domain}/products/${p.handle}`
+          : `https://${domain}`,
+      };
+    });
 
     const keywordMatches = mapped.filter((item) => {
       const text = `${item.title} ${item.productType} ${item.tags.join(
@@ -252,7 +276,6 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const action = String(body?.action || "search");
 
-    // 1-Click Import selected competitor product + researched tags into your Shopify store
     if (action === "import_product") {
       const title = String(body?.title || "").trim();
       const price = String(body?.price || "0.00").trim();
@@ -262,7 +285,9 @@ export async function POST(req: NextRequest) {
       const status = body?.status === "active" ? "active" : "draft";
       const tags: string[] = Array.isArray(body?.tags)
         ? Array.from(
-            new Set(body.tags.map((t: unknown) => String(t).trim()).filter(Boolean))
+            new Set(
+              body.tags.map((t: unknown) => String(t).trim()).filter(Boolean)
+            )
           )
         : [];
 
@@ -316,7 +341,6 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Search Keywords + Top Seller Shopify Stores for the keyword
     const seed = String(body?.seed || body?.keyword || "").trim();
     const customDomain = String(body?.storeDomain || "").trim();
 
@@ -350,7 +374,12 @@ export async function POST(req: NextRequest) {
 
     const uniquePhrases = Array.from(
       new Set(
-        [...baseSuggestions, ...bestSuggestions, ...buySuggestions, ...fallbackTerms]
+        [
+          ...baseSuggestions,
+          ...bestSuggestions,
+          ...buySuggestions,
+          ...fallbackTerms,
+        ]
           .map((s) => s.trim().toLowerCase().replace(/\s+/g, " "))
           .filter((s) => s.length >= 2 && s.length <= 60)
       )

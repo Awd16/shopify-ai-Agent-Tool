@@ -35,25 +35,26 @@ interface TopSellerStore {
 
 export default function KeywordsPage() {
   const [seed, setSeed] = useState("");
-  const [customStore, setCustomStore] = useState("");
+  const [storeDomain, setStoreDomain] = useState("");
   const [keywords, setKeywords] = useState<KeywordSuggestion[]>([]);
   const [tags, setTags] = useState<string[]>([]);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [topSellers, setTopSellers] = useState<TopSellerStore[]>([]);
-
+  const [hasSearched, setHasSearched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [importingId, setImportingId] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
   async function handleSearch(e: React.FormEvent) {
     e.preventDefault();
-    const query = seed.trim();
-    if (!query || loading) return;
+    const q = seed.trim();
+    if (!q || loading) return;
 
     setLoading(true);
     setError(null);
-    setStatusBanner(null);
+    setStatusMessage(null);
+    setHasSearched(true);
 
     try {
       const res = await fetch("/api/keywords", {
@@ -61,25 +62,32 @@ export default function KeywordsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "search",
-          seed: query,
-          storeDomain: customStore.trim() || undefined,
+          seed: q,
+          storeDomain: storeDomain.trim(),
         }),
+        cache: "no-store",
       });
-      const data = await res.json();
 
+      const data = await res.json();
       if (!res.ok || !data?.success) {
-        setError(data?.error || "Search failed.");
+        setError(data?.error || "Failed to fetch keywords and Shopify stores.");
         return;
       }
 
-      const nextKeywords = Array.isArray(data.keywords) ? data.keywords : [];
-      const nextTags = Array.isArray(data.tags) ? data.tags : [];
+      const nextKeywords: KeywordSuggestion[] = Array.isArray(data.keywords)
+        ? data.keywords
+        : [];
+      const nextTags: string[] = Array.isArray(data.tags) ? data.tags : [];
+      const nextStores: TopSellerStore[] = Array.isArray(data.topSellers)
+        ? data.topSellers
+        : [];
+
       setKeywords(nextKeywords);
       setTags(nextTags);
       setSelectedTags(nextTags.slice(0, 8));
-      setTopSellers(Array.isArray(data.topSellers) ? data.topSellers : []);
+      setTopSellers(nextStores);
     } catch {
-      setError("Network error while searching keywords and top seller stores.");
+      setError("Network error while searching keywords and Shopify stores.");
     } finally {
       setLoading(false);
     }
@@ -91,20 +99,23 @@ export default function KeywordsPage() {
     );
   }
 
-  async function handleImportProduct(
-    product: DiscoveredProduct,
-    status: "draft" | "active"
-  ) {
-    const key = `${product.storeDomain}-${product.id}-${status}`;
+  async function handleCopyTags() {
+    if (selectedTags.length === 0) return;
+    await navigator.clipboard.writeText(selectedTags.join(", "));
+    setStatusMessage(`Copied ${selectedTags.length} tag(s) to clipboard.`);
+  }
+
+  async function handleImportProduct(product: DiscoveredProduct) {
+    const key = `${product.storeDomain}-${String(product.id)}`;
     setImportingId(key);
     setError(null);
-    setStatusBanner(null);
-
-    const combinedTags = Array.from(
-      new Set([...selectedTags, ...product.tags])
-    ).slice(0, 20);
+    setStatusMessage(null);
 
     try {
+      const mergedTags = Array.from(
+        new Set([...selectedTags, ...product.tags])
+      );
+
       const res = await fetch("/api/keywords", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -115,22 +126,27 @@ export default function KeywordsPage() {
           productType: product.productType,
           descriptionHtml: product.descriptionHtml,
           image: product.image,
-          tags: combinedTags,
-          status,
+          tags: mergedTags,
+          status: "draft",
         }),
+        cache: "no-store",
       });
 
       const data = await res.json();
       if (!res.ok || !data?.success) {
-        setError(data?.error || "Could not import product to your store.");
+        setError(
+          typeof data?.error === "string"
+            ? data.error
+            : "Failed to import product into your Shopify store."
+        );
         return;
       }
 
-      setStatusBanner(
-        `Added "${data.product?.title || product.title}" to your Shopify store (${status.toUpperCase()}) with ${combinedTags.length} keyword tags!`
+      setStatusMessage(
+        `Imported "${product.title}" into your Shopify store as a draft.`
       );
     } catch {
-      setError("Network error while adding product to your Shopify store.");
+      setError("Network error while importing product to Shopify.");
     } finally {
       setImportingId(null);
     }
@@ -141,85 +157,68 @@ export default function KeywordsPage() {
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-6">
         <section className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 space-y-4">
           <div>
-            <h1 className="text-xl font-bold text-white sm:text-2xl">
-              Product Keywords & Top Seller Finder
+            <span className="inline-block rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+              Keyword Research & Shopify Store Discovery
+            </span>
+            <h1 className="mt-1.5 text-xl font-bold text-white sm:text-2xl">
+              Keywords & Top Seller Stores
             </h1>
             <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
-              Type a product keyword to get trending tags, discover top-selling
-              Shopify shops for that product, and import items directly into your
-              store.
+              Discover high-intent search keywords, copy SEO tags, and browse
+              products from Shopify stores.
             </p>
           </div>
 
           <form
             onSubmit={handleSearch}
-            className="grid grid-cols-1 gap-2.5 sm:grid-cols-12"
+            className="grid grid-cols-1 gap-3 sm:grid-cols-3"
           >
             <input
               type="text"
               value={seed}
               onChange={(e) => setSeed(e.target.value)}
-              placeholder="Product keyword (e.g. running shoes, hoodie, headphones)..."
-              className="sm:col-span-6 rounded-xl border border-white/[0.08] bg-[#070b0a] px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
+              placeholder="Enter keyword (e.g., headphones, hoodies)"
+              className="rounded-xl border border-white/[0.1] bg-[#070b0a] px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
             />
             <input
               type="text"
-              value={customStore}
-              onChange={(e) => setCustomStore(e.target.value)}
-              placeholder="Optional Shopify store URL (e.g. allbirds.com)"
-              className="sm:col-span-4 rounded-xl border border-white/[0.08] bg-[#070b0a] px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
+              value={storeDomain}
+              onChange={(e) => setStoreDomain(e.target.value)}
+              placeholder="Optional Shopify store (e.g., store.myshopify.com)"
+              className="rounded-xl border border-white/[0.1] bg-[#070b0a] px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
             />
             <button
               type="submit"
-              disabled={loading}
-              className="sm:col-span-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+              disabled={loading || !seed.trim()}
+              className="rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
             >
-              {loading ? "Searching..." : "Search"}
+              {loading ? "Searching..." : "Search Keywords & Shops"}
             </button>
           </form>
-
-          {error && (
-            <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200">
-              {error}
-            </div>
-          )}
-
-          {statusBanner && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200 sm:text-sm">
-              <span>{statusBanner}</span>
-              <button
-                type="button"
-                onClick={() => setStatusBanner(null)}
-                className="text-emerald-300 hover:text-white cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-          )}
         </section>
+
+        {error && (
+          <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200">
+            {error}
+          </div>
+        )}
+
+        {statusMessage && (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+            {statusMessage}
+          </div>
+        )}
 
         {tags.length > 0 && (
           <section className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-bold text-white">
-                  Keyword Tags to Attach on Import ({selectedTags.length}{" "}
-                  selected)
-                </h2>
-                <p className="text-xs text-zinc-400">
-                  Click tags to select or unselect them before adding a product
-                  to your store.
-                </p>
-              </div>
+              <h2 className="text-sm font-bold text-white">
+                Keyword Tags to Attach on Import ({selectedTags.length} selected)
+              </h2>
               <button
                 type="button"
-                onClick={() => {
-                  if (typeof navigator !== "undefined" && navigator.clipboard) {
-                    void navigator.clipboard.writeText(selectedTags.join(", "));
-                  }
-                  setStatusBanner("Copied selected tags to clipboard.");
-                }}
-                className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                onClick={() => void handleCopyTags()}
+                className="rounded-xl border border-white/[0.12] bg-[#111916] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
               >
                 Copy Selected Tags
               </button>
@@ -233,14 +232,13 @@ export default function KeywordsPage() {
                     key={tag}
                     type="button"
                     onClick={() => toggleTag(tag)}
-                    className={`rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                    className={`rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer ${
                       active
-                        ? "bg-emerald-500 text-zinc-950 font-semibold"
-                        : "border border-white/[0.1] bg-[#111916] text-zinc-300 hover:border-emerald-500/40"
+                        ? "bg-emerald-500 text-zinc-950"
+                        : "border border-white/[0.1] bg-[#111916] text-zinc-300 hover:bg-white/[0.06]"
                     }`}
                   >
-                    {active ? "✓ " : "+ "}
-                    {tag}
+                    {active ? `✓ ${tag}` : `+ ${tag}`}
                   </button>
                 );
               })}
@@ -248,106 +246,23 @@ export default function KeywordsPage() {
           </section>
         )}
 
-        {topSellers.length > 0 && (
-          <section className="space-y-4">
-            <h2 className="text-base font-bold text-white sm:text-lg">
-              Top Seller Shops & Products for &ldquo;{seed}&rdquo;
+        {keywords.length > 0 && (
+          <section className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 space-y-3">
+            <h2 className="text-sm font-bold text-white">
+              Related High-Intent Keywords ({keywords.length})
             </h2>
-
-            <div className="space-y-4">
-              {topSellers.map((shop) => (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {keywords.map((kw) => (
                 <div
-                  key={shop.storeDomain}
-                  className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 space-y-4"
+                  key={kw.keyword}
+                  className="rounded-xl border border-white/[0.08] bg-[#111916] p-3.5 space-y-1"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold text-emerald-300">
-                          #{shop.rank} Top Shop
-                        </span>
-                        <h3 className="text-base font-bold text-white">
-                          {shop.storeName}
-                        </h3>
-                      </div>
-                      <p className="mt-0.5 text-xs text-zinc-400">
-                        {shop.storeDomain} •{" "}
-                        {shop.matchedProductsCount > 0
-                          ? `${shop.matchedProductsCount} matching best-seller(s)`
-                          : "Top store best-sellers"}
-                      </p>
-                    </div>
-                    <a
-                      href={shop.storeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="rounded-xl border border-white/[0.1] bg-[#111916] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-emerald-500/40 hover:text-white"
-                    >
-                      Visit Store ↗
-                    </a>
+                  <div className="font-semibold text-white text-sm">
+                    {kw.keyword}
                   </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    {shop.bestSellingProducts.map((prod) => {
-                      const draftKey = `${prod.storeDomain}-${prod.id}-draft`;
-                      const activeKey = `${prod.storeDomain}-${prod.id}-active`;
-                      return (
-                        <div
-                          key={`${prod.storeDomain}-${prod.id}`}
-                          className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#111916] p-3.5 space-y-3 text-xs"
-                        >
-                          <div className="space-y-2">
-                            {prod.image && (
-                              <img
-                                src={prod.image}
-                                alt={prod.title}
-                                className="h-36 w-full rounded-lg object-cover bg-[#070b0a]"
-                              />
-                            )}
-                            <div className="font-semibold text-white line-clamp-2">
-                              {prod.title}
-                            </div>
-                            <div className="flex items-center justify-between text-zinc-400">
-                              <span className="font-bold text-emerald-400">
-                                ${prod.price}
-                              </span>
-                              {prod.productType && (
-                                <span className="truncate max-w-[120px]">
-                                  {prod.productType}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="space-y-1.5 pt-1">
-                            <button
-                              type="button"
-                              disabled={importingId !== null}
-                              onClick={() =>
-                                void handleImportProduct(prod, "draft")
-                              }
-                              className="w-full rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
-                            >
-                              {importingId === draftKey
-                                ? "Adding..."
-                                : "+ Add to My Store (Draft)"}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={importingId !== null}
-                              onClick={() =>
-                                void handleImportProduct(prod, "active")
-                              }
-                              className="w-full rounded-lg border border-white/[0.12] bg-[#070b0a] px-3 py-1.5 text-[11px] font-medium text-zinc-200 transition hover:border-emerald-500/40 hover:text-white disabled:opacity-50 cursor-pointer"
-                            >
-                              {importingId === activeKey
-                                ? "Publishing..."
-                                : "Add & Publish Active"}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                  <div className="text-xs text-zinc-400">
+                    Trend: {kw.trendScore}/100 • {kw.intent} • {kw.competition}{" "}
+                    comp.
                   </div>
                 </div>
               ))}
@@ -355,28 +270,85 @@ export default function KeywordsPage() {
           </section>
         )}
 
-        {keywords.length > 0 && (
-          <section className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 space-y-3">
+        {hasSearched && (
+          <section className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 space-y-4">
             <h2 className="text-base font-bold text-white">
-              Related High-Intent Keywords ({keywords.length})
+              Shopify Stores Found ({topSellers.length})
             </h2>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {keywords.map((item) => (
-                <div
-                  key={item.keyword}
-                  className="rounded-xl border border-white/[0.08] bg-[#111916] p-3.5 text-xs space-y-1"
-                >
-                  <div className="font-semibold text-white">{item.keyword}</div>
-                  <div className="flex flex-wrap gap-2 text-[11px] text-zinc-400">
-                    <span>Trend: {item.trendScore}/100</span>
-                    <span>•</span>
-                    <span>{item.intent}</span>
-                    <span>•</span>
-                    <span>{item.competition} comp.</span>
+
+            {loading ? (
+              <p className="text-xs text-zinc-400">
+                Checking Shopify stores for products...
+              </p>
+            ) : topSellers.length === 0 ? (
+              <p className="text-xs text-zinc-400">
+                No Shopify stores returned public product feeds for this query.
+                Try entering a specific store domain in the second input field
+                or add `SERPAPI_KEY` for `site:myshopify.com` search.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {topSellers.map((store) => (
+                  <div
+                    key={store.storeDomain}
+                    className="rounded-xl border border-white/[0.08] bg-[#111916] p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-semibold text-emerald-400">
+                          #{store.rank}
+                        </span>{" "}
+                        <a
+                          href={store.storeUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-sm font-bold text-white hover:underline"
+                        >
+                          {store.storeName} ({store.storeDomain})
+                        </a>
+                      </div>
+                      <span className="text-xs text-zinc-400">
+                        {store.matchedProductsCount} keyword match(es)
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {store.bestSellingProducts.map((prod) => {
+                        const rowKey = `${store.storeDomain}-${String(
+                          prod.id
+                        )}`;
+                        return (
+                          <div
+                            key={rowKey}
+                            className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-[#0c1210] p-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-semibold text-white">
+                                {prod.title}
+                              </div>
+                              <div className="text-xs text-emerald-400">
+                                ${prod.price}
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={importingId === rowKey}
+                              onClick={() => void handleImportProduct(prod)}
+                              className="shrink-0 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+                            >
+                              {importingId === rowKey
+                                ? "Adding..."
+                                : "Add Draft"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </section>
         )}
       </div>
