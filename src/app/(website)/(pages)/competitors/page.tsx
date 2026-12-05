@@ -1,155 +1,194 @@
 "use client";
 
-import { useState } from "react";
+import React, { useEffect, useState } from "react";
 
-interface CompetitorProduct {
+interface BenchmarkItem {
   id: string;
-  ourProduct: string;
+  productTitle: string;
+  competitorName: string;
   ourPrice: number;
-  competitorStore: string;
-  competitorPrice: number;
+  marketPrice: number;
   difference: number;
   status: "Underpriced" | "Optimal" | "Overpriced";
-  n8nStatus: "Synced via VPS" | "Idle";
+  note: string;
+}
+
+function statusBadge(status: BenchmarkItem["status"]): string {
+  switch (status) {
+    case "Underpriced":
+      return "border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
+    case "Optimal":
+      return "border-sky-500/40 bg-sky-500/15 text-sky-300";
+    case "Overpriced":
+      return "border-rose-500/40 bg-rose-500/15 text-rose-300";
+  }
 }
 
 export default function CompetitorsPage() {
-  const [scraping, setScraping] = useState(false);
-  const [lastScraped, setLastScraped] = useState("Today at 10:45 AM");
+  const [benchmarks, setBenchmarks] = useState<BenchmarkItem[]>([]);
+  const [customDomains, setCustomDomains] = useState("");
+  const [sourceLabel, setSourceLabel] = useState("Live Storefront JSON Sync");
+  const [syncedAt, setSyncedAt] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const [competitors, setCompetitors] = useState<CompetitorProduct[]>([
-    {
-      id: "COMP-01",
-      ourProduct: "Thermal Waterproof Ski Jacket",
-      ourPrice: 189.99,
-      competitorStore: "AlpinePeak Outdoor",
-      competitorPrice: 219.0,
-      difference: -29.01,
-      status: "Underpriced",
-      n8nStatus: "Synced via VPS",
-    },
-    {
-      id: "COMP-02",
-      ourProduct: "CloudStride Running Shoes",
-      ourPrice: 120.0,
-      competitorStore: "StrideRunner Pro",
-      competitorPrice: 119.5,
-      difference: 0.5,
-      status: "Optimal",
-      n8nStatus: "Synced via VPS",
-    },
-    {
-      id: "COMP-03",
-      ourProduct: "The Draft Snowboard (Carbon)",
-      ourPrice: 499.0,
-      competitorStore: "SnowCraft Outfitters",
-      competitorPrice: 469.0,
-      difference: 30.0,
-      status: "Overpriced",
-      n8nStatus: "Synced via VPS",
-    },
-    {
-      id: "COMP-04",
-      ourProduct: "Wireless Active Noise Earbuds",
-      ourPrice: 89.99,
-      competitorStore: "AuraSound Tech",
-      competitorPrice: 99.0,
-      difference: -9.01,
-      status: "Underpriced",
-      n8nStatus: "Synced via VPS",
-    },
-  ]);
+  async function runSync(domainsOverride?: string) {
+    setLoading(true);
+    setError(null);
 
-  function triggerN8nScraper() {
-    setScraping(true);
-    // Simulate n8n webhook request to Hostinger VPS
-    setTimeout(() => {
-      setLastScraped("Just now (via Hostinger VPS Webhook)");
-      setScraping(false);
-    }, 1200);
+    try {
+      const q = (domainsOverride ?? customDomains).trim();
+      const url = q
+        ? `/api/competitors?domains=${encodeURIComponent(q)}`
+        : "/api/competitors";
+
+      const res = await fetch(url, { cache: "no-store" });
+      const data = await res.json();
+
+      if (!res.ok || !data?.success) {
+        setError(data?.error || "Failed to sync competitor pricing.");
+        return;
+      }
+
+      setBenchmarks(Array.isArray(data.benchmarks) ? data.benchmarks : []);
+      setSourceLabel(data.source || "Live Sync");
+      setSyncedAt(
+        data.syncedAt ? new Date(data.syncedAt).toLocaleTimeString() : null
+      );
+    } catch {
+      setError("Network error while syncing competitor prices.");
+    } finally {
+      setLoading(false);
+    }
   }
 
+  useEffect(() => {
+    void runSync();
+  }, []);
+
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-10">
-      <div className="max-w-6xl mx-auto space-y-8">
-        
-        {/* Header */}
-        <div className="border-b border-slate-800 pb-5 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-semibold mb-2">
-              <span>🕷️</span> Phase 4: n8n + Hostinger VPS Scraper
-            </div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">
+    <main className="min-h-screen bg-[#070b0a] text-zinc-100">
+      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-6">
+        <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5">
+          <div className="space-y-1">
+            <span className="inline-block rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-medium text-sky-300">
+              {sourceLabel}
+            </span>
+            <h1 className="text-xl font-bold text-white sm:text-2xl">
               Competitor Market Benchmarking
             </h1>
-            <p className="text-xs text-slate-400 mt-1">
-              Automated web scraping workflows tracking competitor pricing and margin gaps across e-commerce storefronts.
+            <p className="text-xs text-zinc-400 sm:text-sm">
+              Comparing live Shopify product prices against market benchmarks
+              {syncedAt ? ` • Last Synchronized: ${syncedAt}` : ""}.
             </p>
           </div>
 
-          <button
-            onClick={triggerN8nScraper}
-            disabled={scraping}
-            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 text-white font-bold rounded-xl text-xs transition shadow-lg flex items-center gap-2 cursor-pointer"
-          >
-            {scraping ? "Triggering n8n Scraper..." : "⚡ Run VPS Price Scraper"}
-          </button>
-        </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={customDomains}
+              onChange={(e) => setCustomDomains(e.target.value)}
+              placeholder="Competitor domains (comma-separated)"
+              className="w-60 rounded-xl border border-white/[0.1] bg-[#070b0a] px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-sky-500 focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void runSync()}
+              className="rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-sky-400 disabled:opacity-50 cursor-pointer"
+            >
+              {loading ? "Syncing..." : "Run Live Price Sync"}
+            </button>
+          </div>
+        </section>
 
-        {/* Sync Info Banner */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row justify-between items-center text-xs text-slate-400 gap-2">
-          <span><strong>Hostinger VPS Node:</strong> <code className="text-emerald-400 font-mono">vps-n8n-worker-01.local</code></span>
-          <span><strong>Last Synchronized:</strong> <span className="text-white font-medium">{lastScraped}</span></span>
-        </div>
+        {error && (
+          <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200">
+            {error}
+          </div>
+        )}
 
-        {/* Competitor Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {competitors.map((c) => (
-            <div key={c.id} className="bg-slate-900 border border-slate-800 p-6 rounded-2xl space-y-4">
-              <div className="flex justify-between items-start">
-                <div>
-                  <h3 className="font-bold text-white text-sm">{c.ourProduct}</h3>
-                  <p className="text-[11px] text-slate-400 mt-0.5">Competitor: <span className="text-indigo-400 font-medium">{c.competitorStore}</span></p>
+        {loading ? (
+          <div className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-6 text-xs text-zinc-400">
+            Syncing live Shopify catalog and competitor prices...
+          </div>
+        ) : benchmarks.length === 0 ? (
+          <div className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-6 text-xs text-zinc-400">
+            No store products found to benchmark yet. Add a product in Shopify
+            and run a sync.
+          </div>
+        ) : (
+          <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {benchmarks.map((item) => {
+              const diffFormatted =
+                item.difference > 0
+                  ? `+$${item.difference.toFixed(2)}`
+                  : `-$${Math.abs(item.difference).toFixed(2)}`;
+
+              return (
+                <div
+                  key={item.id}
+                  className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 space-y-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-bold text-white">
+                        {item.productTitle}
+                      </h2>
+                      <p className="text-xs text-zinc-400">
+                        Benchmark: {item.competitorName}
+                      </p>
+                    </div>
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusBadge(
+                        item.status
+                      )}`}
+                    >
+                      {item.status}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3 rounded-xl border border-white/[0.06] bg-[#111916] p-3 text-center">
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-zinc-400">
+                        Our Price
+                      </div>
+                      <div className="mt-0.5 text-sm font-bold text-sky-400">
+                        ${item.ourPrice.toFixed(2)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-zinc-400">
+                        Market Price
+                      </div>
+                      <div className="mt-0.5 text-sm font-bold text-white">
+                        ${item.marketPrice.toFixed(2)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-zinc-400">
+                        Difference
+                      </div>
+                      <div
+                        className={`mt-0.5 text-sm font-bold ${
+                          item.difference < 0
+                            ? "text-emerald-400"
+                            : item.difference > 0
+                            ? "text-rose-400"
+                            : "text-zinc-300"
+                        }`}
+                      >
+                        {diffFormatted}
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-zinc-300">{item.note}</p>
                 </div>
-                <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                  c.status === "Underpriced"
-                    ? "bg-emerald-950 text-emerald-400 border-emerald-800"
-                    : c.status === "Optimal"
-                    ? "bg-blue-950 text-blue-400 border-blue-800"
-                    : "bg-rose-950 text-rose-400 border-rose-800"
-                }`}>
-                  {c.status}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2 bg-slate-950/70 p-3 rounded-xl text-center border border-slate-800 text-xs">
-                <div>
-                  <span className="text-[10px] text-slate-500 block uppercase">Our Price</span>
-                  <span className="text-emerald-400 font-mono font-bold">${c.ourPrice.toFixed(2)}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 block uppercase">Market Price</span>
-                  <span className="text-slate-300 font-mono font-bold">${c.competitorPrice.toFixed(2)}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 block uppercase">Difference</span>
-                  <span className={`font-mono font-bold ${c.difference < 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                    {c.difference < 0 ? `-$${Math.abs(c.difference).toFixed(2)}` : `+$${c.difference.toFixed(2)}`}
-                  </span>
-                </div>
-              </div>
-
-              <p className="text-[11px] text-slate-400 leading-relaxed">
-                {c.status === "Underpriced"
-                  ? "We hold a pricing advantage of 13% over this competitor. Opportunity to raise price slightly without hurting conversion."
-                  : c.status === "Overpriced"
-                  ? "Competitor is offering this $30 lower. Consider launching a 5% promotional discount or bundle."
-                  : "Our price is within 1% parity of market averages. Safe positioning."}
-              </p>
-            </div>
-          ))}
-        </div>
-
+              );
+            })}
+          </section>
+        )}
       </div>
     </main>
   );

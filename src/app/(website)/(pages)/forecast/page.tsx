@@ -1,147 +1,223 @@
 "use client";
 
-import { useState } from "react";
+import React, { useEffect, useState } from "react";
+
+type RiskStatus = "High Risk" | "Critical Risk" | "Optimal Buffer";
+
+interface ForecastProductRow {
+  id: string;
+  title: string;
+  currentStock: number;
+  projectedDemand: number;
+  estimatedStockoutDays: number;
+  riskStatus: RiskStatus;
+  recommendation: string;
+}
+
+interface ForecastSummary {
+  projectedRevenue: number;
+  growthLabel: string;
+  imminentStockouts: number;
+  modelConfidence: number;
+  confidenceNote: string;
+}
+
+const HORIZONS: Array<14 | 30 | 90> = [14, 30, 90];
+
+function riskBadge(status: RiskStatus): string {
+  switch (status) {
+    case "Critical Risk":
+      return "border-rose-500/40 bg-rose-500/15 text-rose-300";
+    case "High Risk":
+      return "border-amber-500/40 bg-amber-500/15 text-amber-300";
+    case "Optimal Buffer":
+      return "border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
+  }
+}
 
 export default function ForecastPage() {
-  const [timeframe, setTimeframe] = useState("Next 30 Days");
+  const [horizonDays, setHorizonDays] = useState<14 | 30 | 90>(30);
+  const [currency, setCurrency] = useState("USD");
+  const [summary, setSummary] = useState<ForecastSummary | null>(null);
+  const [forecasts, setForecasts] = useState<ForecastProductRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const forecasts = [
-    {
-      product: "Thermal Waterproof Ski Jacket",
-      currentStock: 18,
-      predictedDemand: 45,
-      stockoutDays: 12,
-      riskLevel: "High Risk",
-      projectedRevenue: "$8,549.55",
-      action: "Reorder 35 units immediately from supplier.",
-    },
-    {
-      product: "The Draft Snowboard (Carbon)",
-      currentStock: 7,
-      predictedDemand: 16,
-      stockoutDays: 9,
-      riskLevel: "Critical Risk",
-      projectedRevenue: "$7,984.00",
-      action: "Low inventory threshold hit. Stockout expected before weekend rush.",
-    },
-    {
-      product: "CloudStride Running Shoes",
-      currentStock: 42,
-      predictedDemand: 38,
-      stockoutDays: 34,
-      riskLevel: "Optimal Buffer",
-      projectedRevenue: "$4,560.00",
-      action: "Adequate stock coverage for current quarter.",
-    },
-    {
-      product: "Wireless Active Noise Earbuds",
-      currentStock: 65,
-      predictedDemand: 28,
-      stockoutDays: 70,
-      riskLevel: "Overstocked",
-      projectedRevenue: "$2,519.72",
-      action: "Bundle with running shoes to increase inventory turnover.",
-    },
-  ];
+  async function loadForecast(days: 14 | 30 | 90) {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/forecast?days=${days}`, {
+        cache: "no-store",
+      });
+      const data = await res.json();
+
+      if (!res.ok || !data?.success) {
+        setError(data?.error || "Failed to load live forecast.");
+        return;
+      }
+
+      setCurrency(data.currency || "USD");
+      setSummary(data.summary || null);
+      setForecasts(Array.isArray(data.forecasts) ? data.forecasts : []);
+    } catch {
+      setError("Network error while calculating live sales & stockout forecast.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadForecast(horizonDays);
+  }, [horizonDays]);
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-10">
-      <div className="max-w-6xl mx-auto space-y-8">
-        
-        {/* Header */}
-        <div className="border-b border-slate-800 pb-5 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
+    <main className="min-h-screen bg-[#070b0a] text-zinc-100">
+      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-6">
+        <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5">
           <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold mb-2">
-              <span>📈</span> Phase 4: Demand Forecasting
-            </div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">
+            <span className="inline-block rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+              Live Demand & Stockout Model
+            </span>
+            <h1 className="mt-1.5 text-xl font-bold text-white sm:text-2xl">
               Predictive Sales & Stockout Forecaster
             </h1>
-            <p className="text-xs text-slate-400 mt-1">
-              Time-series extrapolation predicting inventory velocity, expected stockouts, and revenue pipeline.
+            <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+              Extrapolating live Shopify inventory and sales velocity for the
+              next {horizonDays} days.
             </p>
           </div>
 
-          <div className="flex gap-2 text-xs">
-            {["Next 14 Days", "Next 30 Days", "Next 90 Days"].map((tf) => (
-              <button
-                key={tf}
-                onClick={() => setTimeframe(tf)}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer border ${
-                  timeframe === tf
-                    ? "bg-emerald-600 text-white border-emerald-500"
-                    : "bg-slate-900 text-slate-400 border-slate-800 hover:text-white"
-                }`}
-              >
-                {tf}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            {HORIZONS.map((days) => {
+              const active = horizonDays === days;
+              return (
+                <button
+                  key={days}
+                  type="button"
+                  onClick={() => setHorizonDays(days)}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
+                    active
+                      ? "bg-emerald-500 text-zinc-950"
+                      : "border border-white/[0.1] bg-[#111916] text-zinc-300 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  Next {days} Days
+                </button>
+              );
+            })}
           </div>
-        </div>
+        </section>
 
-        {/* Overview KPIs */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-          <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl space-y-1">
-            <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Projected Revenue ({timeframe})</span>
-            <p className="text-2xl font-black text-emerald-400">$23,613.27</p>
-            <p className="text-[11px] text-slate-400">+18% growth trajectory</p>
+        {error && (
+          <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200">
+            {error}
           </div>
-          <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl space-y-1">
-            <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Imminent Stockouts</span>
-            <p className="text-2xl font-black text-rose-400">2 Products</p>
-            <p className="text-[11px] text-rose-400/80">Stockout expected within 12 days</p>
-          </div>
-          <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl space-y-1">
-            <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Model Confidence</span>
-            <p className="text-2xl font-black text-blue-400">92.4%</p>
-            <p className="text-[11px] text-slate-400">Based on historical order logs</p>
-          </div>
-        </div>
+        )}
 
-        {/* Predictive Table */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-950/80 border-b border-slate-800 text-slate-400 uppercase tracking-wider font-semibold">
+        <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 space-y-1.5">
+            <div className="text-xs text-zinc-400">
+              Projected Revenue (Next {horizonDays} Days)
+            </div>
+            <div className="text-2xl font-bold text-white">
+              {loading
+                ? "..."
+                : `${currency} ${(summary?.projectedRevenue ?? 0).toLocaleString(
+                    undefined,
+                    { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+                  )}`}
+            </div>
+            <div className="text-xs font-medium text-emerald-400">
+              {summary?.growthLabel || "Live trajectory"}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 space-y-1.5">
+            <div className="text-xs text-zinc-400">Imminent Stockouts</div>
+            <div className="text-2xl font-bold text-amber-400">
+              {loading
+                ? "..."
+                : `${summary?.imminentStockouts ?? 0} ${
+                    (summary?.imminentStockouts ?? 0) === 1
+                      ? "Product"
+                      : "Products"
+                  }`}
+            </div>
+            <div className="text-xs font-medium text-amber-300">
+              Flagged from live inventory & demand velocity
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 space-y-1.5">
+            <div className="text-xs text-zinc-400">Model Confidence</div>
+            <div className="text-2xl font-bold text-sky-400">
+              {loading ? "..." : `${summary?.modelConfidence ?? 80}%`}
+            </div>
+            <div className="text-xs font-medium text-zinc-400">
+              {summary?.confidenceNote || "Live store telemetry"}
+            </div>
+          </div>
+        </section>
+
+        <section className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#0c1210]">
+          <table className="w-full text-left text-xs sm:text-sm">
+            <thead className="border-b border-white/[0.08] text-[11px] uppercase tracking-wider text-zinc-400">
+              <tr>
+                <th className="px-4 py-3.5">Product Name</th>
+                <th className="px-4 py-3.5">Current Stock</th>
+                <th className="px-4 py-3.5">Projected Demand</th>
+                <th className="px-4 py-3.5">Est. Stockout</th>
+                <th className="px-4 py-3.5">Risk Status</th>
+                <th className="px-4 py-3.5">Automated Recommendation</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.06]">
+              {loading ? (
                 <tr>
-                  <th className="py-3.5 px-4">Product Name</th>
-                  <th className="py-3.5 px-4">Current Stock</th>
-                  <th className="py-3.5 px-4">Projected Demand</th>
-                  <th className="py-3.5 px-4">Est. Stockout</th>
-                  <th className="py-3.5 px-4">Risk Status</th>
-                  <th className="py-3.5 px-4">Automated Recommendation</th>
+                  <td colSpan={6} className="px-4 py-6 text-zinc-400">
+                    Calculating live inventory forecast from Shopify...
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800 text-slate-200">
-                {forecasts.map((f, i) => (
-                  <tr key={i} className="hover:bg-slate-800/40 transition">
-                    <td className="py-3.5 px-4 font-bold text-white">{f.product}</td>
-                    <td className="py-3.5 px-4 font-mono">{f.currentStock} units</td>
-                    <td className="py-3.5 px-4 font-mono font-semibold text-emerald-400">{f.predictedDemand} units</td>
-                    <td className="py-3.5 px-4 font-mono text-slate-400">{f.stockoutDays} days</td>
-                    <td className="py-3.5 px-4">
-                      <span className={`px-2.5 py-1 rounded-md text-[10px] font-bold border ${
-                        f.riskLevel === "Critical Risk"
-                          ? "bg-rose-950 text-rose-400 border-rose-800"
-                          : f.riskLevel === "High Risk"
-                          ? "bg-amber-950 text-amber-400 border-amber-800"
-                          : f.riskLevel === "Optimal Buffer"
-                          ? "bg-emerald-950 text-emerald-400 border-emerald-800"
-                          : "bg-blue-950 text-blue-400 border-blue-800"
-                      }`}>
-                        ● {f.riskLevel}
+              ) : forecasts.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-6 text-zinc-400">
+                    No products found in your store to forecast.
+                  </td>
+                </tr>
+              ) : (
+                forecasts.map((row) => (
+                  <tr key={row.id} className="hover:bg-white/[0.02]">
+                    <td className="px-4 py-3.5 font-semibold text-white">
+                      {row.title}
+                    </td>
+                    <td className="px-4 py-3.5 text-zinc-200">
+                      {row.currentStock} units
+                    </td>
+                    <td className="px-4 py-3.5 font-semibold text-sky-400">
+                      {row.projectedDemand} units
+                    </td>
+                    <td className="px-4 py-3.5 text-zinc-300">
+                      {row.estimatedStockoutDays} days
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <span
+                        className={`inline-block rounded-full border px-2.5 py-0.5 text-xs font-medium ${riskBadge(
+                          row.riskStatus
+                        )}`}
+                      >
+                        {row.riskStatus}
                       </span>
                     </td>
-                    <td className="py-3.5 px-4 text-slate-400 text-[11px] max-w-xs leading-relaxed">
-                      {f.action}
+                    <td className="px-4 py-3.5 text-xs text-zinc-300">
+                      {row.recommendation}
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
+                ))
+              )}
+            </tbody>
+          </table>
+        </section>
       </div>
     </main>
   );

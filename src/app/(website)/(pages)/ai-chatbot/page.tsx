@@ -2,14 +2,35 @@
 
 import React, { useEffect, useRef, useState } from "react";
 
+type PaymentMethodChoice = "cod" | "card";
+
+interface AddressInfo {
+  name?: string;
+  address1?: string;
+  city?: string;
+  country?: string;
+  phone?: string;
+}
+
+interface PendingOrderDraft {
+  productId?: number | string;
+  productQuery?: string;
+  productTitle: string;
+  quantity: number;
+}
+
 interface OrderConfirmation {
   orderNumber?: string | number;
   orderId?: string | number;
   title: string;
   quantity?: number;
   total?: string;
+  paymentMethod?: string;
   checkoutUrl?: string;
   createdAt?: string;
+  customerEmail?: string;
+  billingAddress?: AddressInfo;
+  shippingAddress?: AddressInfo;
 }
 
 interface OwnerSaleAlert {
@@ -18,8 +39,11 @@ interface OwnerSaleAlert {
   productTitle: string;
   quantity?: number;
   total?: string;
+  paymentMethod?: string;
   customerEmail?: string;
   createdAt?: string;
+  billingAddress?: AddressInfo;
+  shippingAddress?: AddressInfo;
 }
 
 interface ShopifyVariant {
@@ -66,14 +90,23 @@ interface ChatMessage {
   order?: OrderConfirmation;
 }
 
+interface SavedChatEntry {
+  key: string;
+  label: string;
+  updatedAt: string;
+  preview: string;
+  messages: ChatMessage[];
+}
+
 const OWNER_SALES_QUEUE_KEY = "obsidian_owner_sales_queue";
+const SAVED_CHATS_INDEX_KEY = "obsidian_saved_chats_index";
 
 const INITIAL_MESSAGES: ChatMessage[] = [
   {
     id: "welcome",
     role: "assistant",
-    text: "Welcome! Use the quick actions below or type a command like 'store overview', 'list products', 'recent orders', 'discount 123456 by 20%', or 'order Shoes qty 1'.",
-  },
+    text: "Welcome To The Store Assistant! "
+  }
 ];
 
 const QUICK_ACTIONS = [
@@ -93,7 +126,9 @@ function getChatStorageKey(isAdmin: boolean, email?: string | null) {
 
 function getPushStorageKey(isAdmin: boolean, email?: string | null) {
   const cleanEmail = (email || "").trim().toLowerCase();
-  return `obsidian_push_${isAdmin ? "admin" : "customer"}_${cleanEmail || "azibbutt94@gmail.com"}`;
+  return `obsidian_push_${isAdmin ? "admin" : "customer"}_${
+    cleanEmail || "azibbutt94@gmail.com"
+  }`;
 }
 
 function readAuthFromStorage(): { isAdmin: boolean; email: string | null } {
@@ -143,6 +178,14 @@ function readAuthFromStorage(): { isAdmin: boolean; email: string | null } {
   return { isAdmin, email: directEmail };
 }
 
+function formatAddressLine(addr?: AddressInfo): string {
+  if (!addr) return "";
+  const parts = [addr.name, addr.address1, addr.city, addr.country, addr.phone]
+    .map((p) => (p || "").trim())
+    .filter(Boolean);
+  return parts.join(", ");
+}
+
 function enqueueOwnerSaleAlert(sale: OwnerSaleAlert) {
   if (typeof window === "undefined") return;
   try {
@@ -175,30 +218,95 @@ function consumeOwnerSaleQueue(): OwnerSaleAlert[] {
   }
 }
 
+function syncSavedChatsIndex(
+  key: string,
+  isAdmin: boolean,
+  email: string | null,
+  msgs: ChatMessage[]
+) {
+  if (typeof window === "undefined") return;
+  try {
+    const rawIdx = window.localStorage.getItem(SAVED_CHATS_INDEX_KEY);
+    const list: SavedChatEntry[] = rawIdx ? JSON.parse(rawIdx) : [];
+    const lastUserOrBot = [...msgs].reverse().find((m) => m.id !== "welcome");
+    const entry: SavedChatEntry = {
+      key,
+      label: isAdmin
+        ? `Admin Chat (${email || "azibbutt94@gmail.com"})`
+        : `Customer Chat (${email || "Guest"})`,
+      updatedAt: new Date().toLocaleTimeString(),
+      preview: lastUserOrBot?.text || "Saved conversation",
+      messages: msgs,
+    };
+    const filtered = Array.isArray(list)
+      ? list.filter((item) => item.key !== key)
+      : [];
+    window.localStorage.setItem(
+      SAVED_CHATS_INDEX_KEY,
+      JSON.stringify([entry, ...filtered].slice(0, 15))
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadSavedChatsIndex(): SavedChatEntry[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const rawIdx = window.localStorage.getItem(SAVED_CHATS_INDEX_KEY);
+    if (!rawIdx) return [];
+    const parsed = JSON.parse(rawIdx);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseOrderCommand(rawText: string): PendingOrderDraft | null {
+  const text = rawText.trim();
+  const match = text.match(
+    /^(?:order|buy|purchase)\s+(.+?)(?:\s+qty\s+(\d+))?$/i
+  );
+  if (!match) return null;
+  const productQuery = match[1].trim();
+  const quantity = Math.max(1, Number(match[2]) || 1);
+  return {
+    productQuery,
+    productTitle: productQuery,
+    quantity,
+  };
+}
+
 function parseCommandToPayload(
   rawText: string,
   isAdmin: boolean,
-  userEmail: string | null
+  userEmail: string | null,
+  paymentMethod: PaymentMethodChoice,
+  billingAddress?: AddressInfo,
+  shippingAddress?: AddressInfo
 ): Record<string, unknown> {
   const text = rawText.trim();
   const lower = text.toLowerCase();
   const role = isAdmin ? "admin" : "customer";
 
-  const orderMatch = text.match(/^(?:order|buy|purchase)\s+(.+?)(?:\s+qty\s+(\d+))?$/i);
-  if (orderMatch) {
-    const productQuery = orderMatch[1].trim();
-    const quantity = Math.max(1, Number(orderMatch[2]) || 1);
+  const parsedOrder = parseOrderCommand(text);
+  if (parsedOrder) {
     return {
       type: "purchase_order",
-      productQuery,
-      productTitle: productQuery,
-      quantity,
+      productQuery: parsedOrder.productQuery,
+      productTitle: parsedOrder.productTitle,
+      quantity: parsedOrder.quantity,
+      paymentMethod,
       customerEmail: userEmail || undefined,
+      billingAddress,
+      shippingAddress,
       role,
     };
   }
 
-  const discountMatch = text.match(/^discount\s+(\S+)\s+by\s+(\d+(?:\.\d+)?)%?$/i);
+  const discountMatch = text.match(
+    /^discount\s+(\S+)\s+by\s+(\d+(?:\.\d+)?)%?$/i
+  );
   if (discountMatch && isAdmin) {
     return {
       type: "apply_product_discount",
@@ -208,11 +316,19 @@ function parseCommandToPayload(
     };
   }
 
-  if (lower.includes("overview") || lower.includes("summary") || lower.includes("stats")) {
+  if (
+    lower.includes("overview") ||
+    lower.includes("summary") ||
+    lower.includes("stats")
+  ) {
     return { type: "store_overview", role };
   }
 
-  if (lower.includes("recent order") || lower === "orders" || lower.includes("latest order")) {
+  if (
+    lower.includes("recent order") ||
+    lower === "orders" ||
+    lower.includes("latest order")
+  ) {
     return { type: "recent_orders", limit: 10, role };
   }
 
@@ -232,20 +348,11 @@ function parseCommandToPayload(
     lower.includes("list product") ||
     lower.includes("all product") ||
     lower.includes("catalog") ||
-    lower === "products"
+    lower === "products" ||
+    lower.includes("show product") ||
+    lower.includes("find product")
   ) {
     return { type: "list_products", role };
-  }
-
-  if (!isAdmin) {
-    return {
-      type: "purchase_order",
-      productQuery: text,
-      productTitle: text,
-      quantity: 1,
-      customerEmail: userEmail || undefined,
-      role,
-    };
   }
 
   return { type: "list_products", query: text, role };
@@ -254,7 +361,11 @@ function parseCommandToPayload(
 function extractOrderFromData(
   data: Record<string, unknown>,
   replyText: string,
-  fallbackTitle: string
+  fallbackTitle: string,
+  fallbackPaymentLabel: string,
+  fallbackBilling?: AddressInfo,
+  fallbackShipping?: AddressInfo,
+  fallbackEmail?: string | null
 ): OrderConfirmation | undefined {
   const direct =
     (data?.orderConfirmation as Record<string, unknown> | undefined) ||
@@ -284,6 +395,20 @@ function extractOrderFromData(
         ? direct.order_status_url
         : undefined;
 
+    const paymentMethod =
+      typeof direct.paymentMethod === "string"
+        ? direct.paymentMethod
+        : fallbackPaymentLabel;
+
+    const billingAddress =
+      (direct.billingAddress as AddressInfo | undefined) ||
+      (direct.billing_address as AddressInfo | undefined) ||
+      fallbackBilling;
+    const shippingAddress =
+      (direct.shippingAddress as AddressInfo | undefined) ||
+      (direct.shipping_address as AddressInfo | undefined) ||
+      fallbackShipping;
+
     if (orderNumber || direct.id || title) {
       return {
         orderNumber,
@@ -291,7 +416,13 @@ function extractOrderFromData(
         title,
         quantity,
         total,
+        paymentMethod,
         checkoutUrl,
+        customerEmail: String(
+          direct.customerEmail || direct.email || fallbackEmail || "Customer"
+        ),
+        billingAddress,
+        shippingAddress,
       };
     }
   }
@@ -306,6 +437,10 @@ function extractOrderFromData(
       orderNumber: `#${match[1]}`,
       title: fallbackTitle || "Shopify Order",
       total: match[2].trim(),
+      paymentMethod: fallbackPaymentLabel,
+      customerEmail: fallbackEmail || "Customer",
+      billingAddress: fallbackBilling,
+      shippingAddress: fallbackShipping,
     };
   }
 
@@ -323,13 +458,35 @@ export default function AiChatbotPage() {
   const [loading, setLoading] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved">("idle");
 
+  // Customer Billing, Shipping & Payment details for orders
+  const [showAddressBox, setShowAddressBox] = useState(false);
+  const [pendingOrderDraft, setPendingOrderDraft] =
+    useState<PendingOrderDraft | null>(null);
+  const [addressFormError, setAddressFormError] = useState<string | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodChoice>("cod");
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [billingAddress1, setBillingAddress1] = useState("");
+  const [billingCity, setBillingCity] = useState("");
+  const [billingCountry, setBillingCountry] = useState("");
+  const [shippingAddress1, setShippingAddress1] = useState("");
+  const [shippingCity, setShippingCity] = useState("");
+  const [shippingCountry, setShippingCountry] = useState("");
+
+  // Saved Chats modal state
+  const [savedChatsOpen, setSavedChatsOpen] = useState(false);
+  const [savedChatsList, setSavedChatsList] = useState<SavedChatEntry[]>([]);
+
   // Push alert state (Admin only, persisted in localStorage)
   const [pushEnabled, setPushEnabled] = useState(false);
   const pushNoticeSentRef = useRef(false);
   const lastPollRef = useRef<string>("");
+  const seenAlertIdsRef = useRef<Set<string>>(new Set());
 
   // Full Edit & Delete product state (Admin only)
-  const [editingProduct, setEditingProduct] = useState<ShopifyProduct | null>(null);
+  const [editingProduct, setEditingProduct] = useState<ShopifyProduct | null>(
+    null
+  );
   const [editTitle, setEditTitle] = useState("");
   const [editPrice, setEditPrice] = useState("");
   const [editCompareAtPrice, setEditCompareAtPrice] = useState("");
@@ -344,16 +501,141 @@ export default function AiChatbotPage() {
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
 
   const [orderPopup, setOrderPopup] = useState<OrderConfirmation | null>(null);
-  const [ownerSalePopup, setOwnerSalePopup] = useState<OwnerSaleAlert | null>(null);
+  const [ownerSalePopup, setOwnerSalePopup] = useState<OwnerSaleAlert | null>(
+    null
+  );
   const [orderBanner, setOrderBanner] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const addressFormRef = useRef<HTMLFormElement | null>(null);
   const storageKey = getChatStorageKey(isAdmin, userEmail);
   const pushStorageKey = getPushStorageKey(isAdmin, userEmail);
+
+  function getPaymentLabel(choice: PaymentMethodChoice): string {
+    return choice === "card"
+      ? "Card (Shopify Checkout)"
+      : "Cash on Delivery (COD)";
+  }
+
+  function hasCompleteAddress(): boolean {
+    return Boolean(
+      customerName.trim() &&
+        billingAddress1.trim() &&
+        billingCity.trim() &&
+        billingCountry.trim()
+    );
+  }
+
+  function buildBillingAndShipping(): {
+    billingAddress?: AddressInfo;
+    shippingAddress?: AddressInfo;
+  } {
+    const billing: AddressInfo = {
+      name: customerName.trim() || undefined,
+      address1: billingAddress1.trim() || undefined,
+      city: billingCity.trim() || undefined,
+      country: billingCountry.trim() || undefined,
+      phone: customerPhone.trim() || undefined,
+    };
+
+    const hasShipping =
+      shippingAddress1.trim() || shippingCity.trim() || shippingCountry.trim();
+
+    const shipping: AddressInfo = hasShipping
+      ? {
+          name: customerName.trim() || undefined,
+          address1:
+            shippingAddress1.trim() || billingAddress1.trim() || undefined,
+          city: shippingCity.trim() || billingCity.trim() || undefined,
+          country: shippingCountry.trim() || billingCountry.trim() || undefined,
+          phone: customerPhone.trim() || undefined,
+        }
+      : billing;
+
+    const hasAnyBilling = Object.values(billing).some(Boolean);
+    const hasAnyShipping = Object.values(shipping).some(Boolean);
+
+    return {
+      billingAddress: hasAnyBilling ? billing : undefined,
+      shippingAddress: hasAnyShipping ? shipping : undefined,
+    };
+  }
+
+  function openAddressFormForDraft(draft: PendingOrderDraft) {
+    setPendingOrderDraft(draft);
+    setAddressFormError(null);
+    setShowAddressBox(true);
+    setTimeout(() => {
+      addressFormRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    }, 50);
+  }
+
+  function requestOrderWithAddress(draft: PendingOrderDraft) {
+    if (hasCompleteAddress()) {
+      const { billingAddress, shippingAddress } = buildBillingAndShipping();
+      void sendToAssistant(`Order ${draft.productTitle} qty ${draft.quantity}`, {
+        type: "purchase_order",
+        productId: draft.productId,
+        productQuery: draft.productQuery || draft.productTitle,
+        productTitle: draft.productTitle,
+        quantity: draft.quantity,
+        paymentMethod,
+        customerEmail: userEmail || undefined,
+        billingAddress,
+        shippingAddress,
+        role: isAdmin ? "admin" : "customer",
+      });
+      return;
+    }
+
+    openAddressFormForDraft(draft);
+    commitMessages((prev) => [
+      ...prev,
+      {
+        id: `ask-address-${Date.now()}`,
+        role: "assistant",
+        text: `Please enter your billing address, delivery address, and payment method (COD or Card) in the form above to confirm "${draft.productTitle}" (qty ${draft.quantity}).`,
+      },
+    ]);
+  }
+
+  function handleConfirmPendingOrder(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pendingOrderDraft) return;
+    if (!hasCompleteAddress()) {
+      setAddressFormError(
+        "Please fill in Full Name, Billing Street Address, City, and Country."
+      );
+      return;
+    }
+
+    const draft = pendingOrderDraft;
+    setPendingOrderDraft(null);
+    setAddressFormError(null);
+    const { billingAddress, shippingAddress } = buildBillingAndShipping();
+
+    void sendToAssistant(`Order ${draft.productTitle} qty ${draft.quantity}`, {
+      type: "purchase_order",
+      productId: draft.productId,
+      productQuery: draft.productQuery || draft.productTitle,
+      productTitle: draft.productTitle,
+      quantity: draft.quantity,
+      paymentMethod,
+      customerEmail: userEmail || undefined,
+      billingAddress,
+      shippingAddress,
+      role: isAdmin ? "admin" : "customer",
+    });
+  }
 
   function writeMessages(key: string, nextMessages: ChatMessage[]) {
     try {
       window.localStorage.setItem(key, JSON.stringify(nextMessages));
+      syncSavedChatsIndex(key, isAdmin, userEmail, nextMessages);
+      setSavedChatsList(loadSavedChatsIndex());
       setSaveStatus("saved");
     } catch (err) {
       console.warn("Could not save chat to localStorage:", err);
@@ -370,6 +652,7 @@ export default function AiChatbotPage() {
 
   useEffect(() => {
     setAuthState(readAuthFromStorage());
+    setSavedChatsList(loadSavedChatsIndex());
   }, []);
 
   useEffect(() => {
@@ -391,7 +674,6 @@ export default function AiChatbotPage() {
       // Ignore storage errors
     }
 
-    // Show any queued sale alerts from customer orders when entering Admin Mode
     const queuedSales = consumeOwnerSaleQueue();
     if (queuedSales.length > 0) {
       setOwnerSalePopup(queuedSales[0]);
@@ -422,6 +704,12 @@ export default function AiChatbotPage() {
   }, [messages, loading]);
 
   function triggerOrderPopup(orderData: OrderConfirmation) {
+    if (orderData.orderNumber !== undefined) {
+      seenAlertIdsRef.current.add(String(orderData.orderNumber));
+    }
+    if (orderData.orderId !== undefined) {
+      seenAlertIdsRef.current.add(String(orderData.orderId));
+    }
     const normalized: OrderConfirmation = {
       ...orderData,
       createdAt: orderData.createdAt || new Date().toLocaleTimeString(),
@@ -436,11 +724,19 @@ export default function AiChatbotPage() {
                 : `#${normalized.orderNumber}`
             }`
           : ""
-      } — ${normalized.title}`
+      } — ${normalized.title}${
+        normalized.paymentMethod ? ` (${normalized.paymentMethod})` : ""
+      }`
     );
   }
 
   function triggerOwnerSaleAlert(sale: OwnerSaleAlert) {
+    if (sale.id) {
+      seenAlertIdsRef.current.add(String(sale.id));
+    }
+    if (sale.orderNumber !== undefined) {
+      seenAlertIdsRef.current.add(String(sale.orderNumber));
+    }
     const normalized: OwnerSaleAlert = {
       ...sale,
       createdAt: sale.createdAt || new Date().toLocaleTimeString(),
@@ -492,9 +788,9 @@ export default function AiChatbotPage() {
   }
 
   useEffect(() => {
-    if (!isAdmin || !pushEnabled) return;
+    if (!isAdmin) return;
     if (!lastPollRef.current) {
-      lastPollRef.current = new Date().toISOString();
+      lastPollRef.current = new Date(Date.now() - 10000).toISOString();
     }
 
     const interval = setInterval(async () => {
@@ -508,14 +804,34 @@ export default function AiChatbotPage() {
 
         lastPollRef.current = new Date().toISOString();
         for (const alert of alerts) {
+          const alertKey = String(
+            alert.id || `${alert.orderNumber}-${alert.createdAt}`
+          );
+          if (
+            seenAlertIdsRef.current.has(alertKey) ||
+            (alert.orderNumber &&
+              seenAlertIdsRef.current.has(String(alert.orderNumber)))
+          ) {
+            continue;
+          }
+          seenAlertIdsRef.current.add(alertKey);
+          if (alert.orderNumber) {
+            seenAlertIdsRef.current.add(String(alert.orderNumber));
+          }
+
           const popupOrder: OrderConfirmation = {
             orderNumber: alert.orderNumber,
             title: alert.itemsSummary || "New Shopify Order",
             total: alert.totalPrice
               ? `${alert.currency || "USD"} ${alert.totalPrice}`
               : undefined,
+            paymentMethod: alert.paymentMethod || "Order",
             createdAt: alert.createdAt,
+            customerEmail: alert.customerName || "Customer",
+            billingAddress: alert.billingAddress,
+            shippingAddress: alert.shippingAddress,
           };
+
           triggerOrderPopup(popupOrder);
           triggerOwnerSaleAlert({
             id: alert.id,
@@ -525,23 +841,15 @@ export default function AiChatbotPage() {
             total: alert.totalPrice
               ? `${alert.currency || "USD"} ${alert.totalPrice}`
               : undefined,
+            paymentMethod: alert.paymentMethod || "Order",
             customerEmail: alert.customerName || "Customer",
             createdAt: alert.createdAt,
+            billingAddress: alert.billingAddress,
+            shippingAddress: alert.shippingAddress,
           });
-          commitMessages((prev) => [
-            ...prev,
-            {
-              id: `alert-${alert.id || Date.now()}`,
-              role: "assistant",
-              text: `New order ${alert.orderNumber || ""} from ${
-                alert.customerName || "Customer"
-              } (${alert.itemsSummary || "Order"}) — ${alert.currency || "USD"} ${
-                alert.totalPrice || ""
-              }`.trim(),
-              order: popupOrder,
-            },
-          ]);
+
           if (
+            pushEnabled &&
             typeof window !== "undefined" &&
             "Notification" in window &&
             Notification.permission === "granted"
@@ -568,6 +876,53 @@ export default function AiChatbotPage() {
     const trimmed = promptText.trim();
     if (!trimmed || loading) return;
 
+    const lower = trimmed.toLowerCase();
+    if (
+      !explicitPayload &&
+      (lower.includes("where is the form") ||
+        lower.includes("address form") ||
+        lower.includes("delivery form") ||
+        lower === "help")
+    ) {
+      commitMessages((prev) => [
+        ...prev,
+        { id: `${Date.now()}`, role: "user", text: trimmed },
+        {
+          id: `${Date.now() + 1}`,
+          role: "assistant",
+          text: isAdmin
+            ? "Use the quick actions above to view store overview, all products, recent orders, or drafts, and use Edit / -20% / Delete on any product card."
+            : "Click 'Delivery & Payment' above (or start an order like 'Order Shoes qty 1') to enter your billing/delivery address and choose Cash on Delivery (COD) or Card (Shopify Checkout).",
+        },
+      ]);
+      if (!isAdmin) {
+        setShowAddressBox(true);
+        setTimeout(() => {
+          addressFormRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "nearest",
+          });
+        }, 50);
+      }
+      return;
+    }
+
+    if (!explicitPayload && !isAdmin) {
+      const orderIntent = parseOrderCommand(trimmed);
+      if (orderIntent && !hasCompleteAddress()) {
+        commitMessages((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            role: "user",
+            text: trimmed,
+          },
+        ]);
+        requestOrderWithAddress(orderIntent);
+        return;
+      }
+    }
+
     commitMessages((prev) => [
       ...prev,
       {
@@ -579,8 +934,25 @@ export default function AiChatbotPage() {
 
     setLoading(true);
 
+    const { billingAddress, shippingAddress } = buildBillingAndShipping();
     const payload =
-      explicitPayload || parseCommandToPayload(trimmed, isAdmin, userEmail);
+      explicitPayload ||
+      parseCommandToPayload(
+        trimmed,
+        isAdmin,
+        userEmail,
+        paymentMethod,
+        billingAddress,
+        shippingAddress
+      );
+
+    const effectivePayment: PaymentMethodChoice =
+      payload.paymentMethod === "card" ? "card" : paymentMethod;
+    const effectivePaymentLabel = getPaymentLabel(effectivePayment);
+    const effectiveBilling =
+      (payload.billingAddress as AddressInfo | undefined) || billingAddress;
+    const effectiveShipping =
+      (payload.shippingAddress as AddressInfo | undefined) || shippingAddress;
 
     try {
       const res = await fetch("/api/assistant", {
@@ -618,11 +990,11 @@ export default function AiChatbotPage() {
 
       if (payload.type === "store_overview") {
         const shopName = data?.shop?.name || "Your Shopify Store";
-        formattedText = `${shopName} — Products: ${data?.productCount ?? 0} (Active: ${
-          data?.activeCount ?? 0
-        }, Draft: ${data?.draftCount ?? 0}) • Recent Orders: ${
-          data?.recentOrdersCount ?? 0
-        }`;
+        formattedText = `${shopName} — Products: ${
+          data?.productCount ?? 0
+        } (Active: ${data?.activeCount ?? 0}, Draft: ${
+          data?.draftCount ?? 0
+        }) • Recent Orders: ${data?.recentOrdersCount ?? 0}`;
       } else if (payload.type === "list_products") {
         const count = Array.isArray(data?.products) ? data.products.length : 0;
         formattedText =
@@ -654,7 +1026,11 @@ export default function AiChatbotPage() {
       const createdOrder = extractOrderFromData(
         (data || {}) as Record<string, unknown>,
         formattedText,
-        String(payload?.productTitle || payload?.productQuery || trimmed)
+        String(payload?.productTitle || payload?.productQuery || trimmed),
+        effectivePaymentLabel,
+        effectiveBilling,
+        effectiveShipping,
+        userEmail
       );
 
       commitMessages((prev) => [
@@ -669,7 +1045,6 @@ export default function AiChatbotPage() {
             ? [data.product]
             : undefined,
           orders: Array.isArray(data?.orders) ? data.orders : undefined,
-          order: createdOrder,
         },
       ]);
 
@@ -680,7 +1055,10 @@ export default function AiChatbotPage() {
           productTitle: createdOrder.title,
           quantity: createdOrder.quantity ?? 1,
           total: createdOrder.total,
-          customerEmail: userEmail || "Customer",
+          paymentMethod: createdOrder.paymentMethod || effectivePaymentLabel,
+          customerEmail: createdOrder.customerEmail || userEmail || "Customer",
+          billingAddress: createdOrder.billingAddress,
+          shippingAddress: createdOrder.shippingAddress,
         });
       }
     } catch {
@@ -708,12 +1086,25 @@ export default function AiChatbotPage() {
   function handleClearChat() {
     setMessages(INITIAL_MESSAGES);
     setOrderBanner(null);
+    setPendingOrderDraft(null);
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(INITIAL_MESSAGES));
+      syncSavedChatsIndex(storageKey, isAdmin, userEmail, INITIAL_MESSAGES);
+      setSavedChatsList(loadSavedChatsIndex());
       setSaveStatus("saved");
     } catch {
       // Ignore storage errors
     }
+  }
+
+  function handleOpenSavedChat(entry: SavedChatEntry) {
+    setMessages(entry.messages);
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(entry.messages));
+    } catch {
+      // Ignore storage errors
+    }
+    setSavedChatsOpen(false);
   }
 
   function openProductEdit(prod: ShopifyProduct) {
@@ -760,7 +1151,9 @@ export default function AiChatbotPage() {
         price: editPrice.trim() || undefined,
         compare_at_price: editCompareAtPrice.trim() || null,
         inventory_quantity:
-          editInventory.trim() !== "" ? Number(editInventory.trim()) : undefined,
+          editInventory.trim() !== ""
+            ? Number(editInventory.trim())
+            : undefined,
         product_type: editProductType.trim(),
         vendor: editVendor.trim(),
         tags: editTags.trim(),
@@ -793,7 +1186,7 @@ export default function AiChatbotPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-xl font-bold text-white sm:text-2xl">
-                AI Store Assistant
+                Product Assistant
               </h1>
               <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
                 {isAdmin ? "Admin Mode" : "Customer Mode"}
@@ -811,12 +1204,33 @@ export default function AiChatbotPage() {
             </div>
             <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
               {isAdmin
-                ? "Inspect store stats, edit or discount products, view recent orders, or place orders."
-                : "Browse items and place orders directly in chat."}
+                ? "Manage products, discounts, inventory, recent orders, and live sale notifications."
+                : "Search products, enter delivery details, choose COD or Card checkout, and order cleanly."}
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSavedChatsList(loadSavedChatsIndex());
+                setSavedChatsOpen(true);
+              }}
+              className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20 cursor-pointer"
+            >
+              Saved Chats ({savedChatsList.length})
+            </button>
+            {!isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowAddressBox((prev) => !prev)}
+                className="rounded-xl border border-white/[0.1] bg-[#111916] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/40 hover:text-white cursor-pointer"
+              >
+                {showAddressBox
+                  ? "Hide Delivery & Payment"
+                  : "Delivery & Payment"}
+              </button>
+            )}
             {isAdmin && !pushEnabled && (
               <button
                 type="button"
@@ -845,9 +1259,172 @@ export default function AiChatbotPage() {
           </div>
         </section>
 
+        {!isAdmin && showAddressBox && (
+          <form
+            ref={addressFormRef}
+            onSubmit={handleConfirmPendingOrder}
+            className="rounded-2xl border border-emerald-500/30 bg-[#0c1210] p-4 space-y-3 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold text-white">
+                {pendingOrderDraft
+                  ? `Delivery, Billing & Payment for "${pendingOrderDraft.productTitle}" (Qty: ${pendingOrderDraft.quantity})`
+                  : "Customer Billing, Shipping & Payment Details"}
+              </div>
+              {pendingOrderDraft && (
+                <button
+                  type="button"
+                  onClick={() => setPendingOrderDraft(null)}
+                  className="text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  Cancel Order Draft
+                </button>
+              )}
+            </div>
+
+            {addressFormError && (
+              <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-red-200">
+                {addressFormError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-zinc-400">Payment Method:</span>
+              <button
+                type="button"
+                onClick={() => setPaymentMethod("cod")}
+                className={`rounded-xl px-3 py-1.5 font-medium transition cursor-pointer ${
+                  paymentMethod === "cod"
+                    ? "bg-emerald-500 text-zinc-950 font-semibold"
+                    : "border border-white/[0.1] bg-[#070b0a] text-zinc-300 hover:text-white"
+                }`}
+              >
+                Cash on Delivery (COD)
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentMethod("card")}
+                className={`rounded-xl px-3 py-1.5 font-medium transition cursor-pointer ${
+                  paymentMethod === "card"
+                    ? "bg-emerald-500 text-zinc-950 font-semibold"
+                    : "border border-white/[0.1] bg-[#070b0a] text-zinc-300 hover:text-white"
+                }`}
+              >
+                Card (Shopify Checkout)
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="Full Name *"
+                className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="Phone Number"
+                className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={billingAddress1}
+                onChange={(e) => setBillingAddress1(e.target.value)}
+                placeholder="Billing Street Address *"
+                className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={billingCity}
+                  onChange={(e) => setBillingCity(e.target.value)}
+                  placeholder="Billing City *"
+                  className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={billingCountry}
+                  onChange={(e) => setBillingCountry(e.target.value)}
+                  placeholder="Billing Country *"
+                  className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <input
+                type="text"
+                value={shippingAddress1}
+                onChange={(e) => setShippingAddress1(e.target.value)}
+                placeholder="Shipping / Delivery Address (leave blank to match billing)"
+                className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={shippingCity}
+                  onChange={(e) => setShippingCity(e.target.value)}
+                  placeholder="Shipping City"
+                  className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={shippingCountry}
+                  onChange={(e) => setShippingCountry(e.target.value)}
+                  placeholder="Shipping Country"
+                  className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {pendingOrderDraft && (
+              <div className="flex justify-end pt-1">
+                <button
+                  type="submit"
+                  className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+                >
+                  Confirm & Place Order ({getPaymentLabel(paymentMethod)})
+                </button>
+              </div>
+            )}
+          </form>
+        )}
+
         <section className="flex flex-wrap gap-2">
-          {QUICK_ACTIONS.filter((a) => isAdmin || a.type === "list_products").map(
-            (action) => (
+          {!isAdmin ? (
+            <>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() =>
+                  void sendToAssistant("list products", {
+                    type: "list_products",
+                    role: "customer",
+                  })
+                }
+                className="rounded-xl border border-white/[0.09] bg-[#0c1210] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50 cursor-pointer"
+              >
+                Browse Products
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => {
+                  setShowAddressBox(true);
+                  setTimeout(() => {
+                    addressFormRef.current?.scrollIntoView({
+                      behavior: "smooth",
+                      block: "nearest",
+                    });
+                  }, 50);
+                }}
+                className="rounded-xl border border-white/[0.09] bg-[#0c1210] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50 cursor-pointer"
+              >
+                Delivery & Payment
+              </button>
+            </>
+          ) : (
+            QUICK_ACTIONS.map((action) => (
               <button
                 key={action.label}
                 type="button"
@@ -856,14 +1433,14 @@ export default function AiChatbotPage() {
                   void sendToAssistant(action.prompt, {
                     type: action.type,
                     query: action.query,
-                    role: isAdmin ? "admin" : "customer",
+                    role: "admin",
                   })
                 }
                 className="rounded-xl border border-white/[0.09] bg-[#0c1210] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50 cursor-pointer"
               >
                 {action.label}
               </button>
-            )
+            ))
           )}
         </section>
 
@@ -926,7 +1503,7 @@ export default function AiChatbotPage() {
                                   )}
                                 </div>
                               </div>
-                              {prod.status && (
+                              {isAdmin && prod.status && (
                                 <div className="text-[11px] text-zinc-400">
                                   Status: {prod.status}
                                 </div>
@@ -934,16 +1511,34 @@ export default function AiChatbotPage() {
                               <div className="flex flex-wrap gap-1.5 pt-1">
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    void sendToAssistant(`Order ${prod.title} qty 1`, {
-                                      type: "purchase_order",
+                                  onClick={() => {
+                                    const draft: PendingOrderDraft = {
                                       productId: prod.id,
+                                      productQuery: prod.title,
                                       productTitle: prod.title,
                                       quantity: 1,
-                                      customerEmail: userEmail || undefined,
-                                      role: isAdmin ? "admin" : "customer",
-                                    })
-                                  }
+                                    };
+                                    if (!isAdmin) {
+                                      requestOrderWithAddress(draft);
+                                      return;
+                                    }
+                                    const { billingAddress, shippingAddress } =
+                                      buildBillingAndShipping();
+                                    void sendToAssistant(
+                                      `Order ${prod.title} qty 1`,
+                                      {
+                                        type: "purchase_order",
+                                        productId: prod.id,
+                                        productTitle: prod.title,
+                                        quantity: 1,
+                                        paymentMethod,
+                                        customerEmail: userEmail || undefined,
+                                        billingAddress,
+                                        shippingAddress,
+                                        role: "admin",
+                                      }
+                                    );
+                                  }}
                                   className="flex-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 cursor-pointer"
                                 >
                                   Order
@@ -1028,33 +1623,6 @@ export default function AiChatbotPage() {
                         ))}
                       </div>
                     )}
-
-                    {msg.order && (
-                      <div className="rounded-xl border border-emerald-500/30 bg-[#070b0a] p-3 text-xs space-y-1.5">
-                        <div className="font-semibold text-emerald-300">
-                          Order Confirmation
-                          {msg.order.orderNumber ? ` #${msg.order.orderNumber}` : ""}
-                        </div>
-                        <div className="text-zinc-300">Item: {msg.order.title}</div>
-                        {msg.order.quantity && (
-                          <div className="text-zinc-400">
-                            Quantity: {msg.order.quantity}
-                          </div>
-                        )}
-                        {msg.order.total && (
-                          <div className="font-semibold text-emerald-400">
-                            Total: {msg.order.total}
-                          </div>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setOrderPopup(msg.order!)}
-                          className="mt-1 inline-block rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
-                        >
-                          Open Order Pop-Up
-                        </button>
-                      </div>
-                    )}
                   </div>
                 </div>
               );
@@ -1080,8 +1648,8 @@ export default function AiChatbotPage() {
               onChange={(e) => setInput(e.target.value)}
               placeholder={
                 isAdmin
-                  ? "Try 'store overview', 'list products', 'recent orders', 'discount 123 by 20%', or 'order Shoes qty 1'..."
-                  : "Ask for products or say 'Order Shoes qty 1'..."
+                  ? "Search products, view orders/overview, or say 'Order Shoes qty 1'..."
+                  : "Search products or say 'Order Shoes qty 1'..."
               }
               className="flex-1 rounded-xl border border-white/[0.08] bg-[#070b0a] px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
             />
@@ -1096,8 +1664,60 @@ export default function AiChatbotPage() {
         </section>
       </div>
 
+      {/* Saved / Previous Chats Modal */}
+      {savedChatsOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl border border-white/[0.1] bg-[#0c1210] p-6 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+              <h2 className="text-base font-bold text-white">
+                Saved & Previous Chats
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSavedChatsOpen(false)}
+                className="rounded-lg px-2 py-1 text-xs text-zinc-400 hover:bg-white/[0.06] hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {savedChatsList.length === 0 ? (
+              <p className="text-xs text-zinc-400">
+                No saved conversations found yet.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {savedChatsList.map((entry) => (
+                  <div
+                    key={entry.key}
+                    className="rounded-xl border border-white/[0.08] bg-[#111916] p-3.5 space-y-1.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-white">
+                        {entry.label}
+                      </span>
+                      <span className="text-[11px] text-zinc-400">
+                        {entry.updatedAt} • {entry.messages.length} msgs
+                      </span>
+                    </div>
+                    <p className="text-zinc-300 line-clamp-2">{entry.preview}</p>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSavedChat(entry)}
+                      className="mt-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+                    >
+                      View Chat
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Full Admin Product Editor Modal */}
-      {editingProduct && (
+      {isAdmin && editingProduct && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <form
             onSubmit={handleSaveEdit}
@@ -1155,7 +1775,9 @@ export default function AiChatbotPage() {
                 />
               </div>
               <div>
-                <label className="block text-zinc-400 mb-1">Stock Quantity</label>
+                <label className="block text-zinc-400 mb-1">
+                  Stock Quantity
+                </label>
                 <input
                   type="text"
                   value={editInventory}
@@ -1238,7 +1860,7 @@ export default function AiChatbotPage() {
         </div>
       )}
 
-      {pendingDelete && (
+      {isAdmin && pendingDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border border-red-500/40 bg-[#0c1210] p-6 shadow-2xl space-y-4">
             <h2 className="text-base font-bold text-white">
@@ -1311,6 +1933,38 @@ export default function AiChatbotPage() {
                   <span className="text-zinc-400">Total</span>
                   <span className="font-bold text-emerald-400">
                     {orderPopup.total}
+                  </span>
+                </div>
+              )}
+              {orderPopup.paymentMethod && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-zinc-400">Payment</span>
+                  <span className="text-zinc-200 text-right">
+                    {orderPopup.paymentMethod}
+                  </span>
+                </div>
+              )}
+              {orderPopup.customerEmail && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-zinc-400">Customer</span>
+                  <span className="text-zinc-200 text-right">
+                    {orderPopup.customerEmail}
+                  </span>
+                </div>
+              )}
+              {formatAddressLine(orderPopup.billingAddress) && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-zinc-400">Billing Address</span>
+                  <span className="text-zinc-200 text-right max-w-[230px]">
+                    {formatAddressLine(orderPopup.billingAddress)}
+                  </span>
+                </div>
+              )}
+              {formatAddressLine(orderPopup.shippingAddress) && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-zinc-400">Shipping Address</span>
+                  <span className="text-zinc-200 text-right max-w-[230px]">
+                    {formatAddressLine(orderPopup.shippingAddress)}
                   </span>
                 </div>
               )}
@@ -1396,11 +2050,35 @@ export default function AiChatbotPage() {
                 </span>
               </div>
             )}
+            {ownerSalePopup.paymentMethod && (
+              <div className="flex justify-between gap-2">
+                <span className="text-zinc-400">Payment</span>
+                <span className="text-zinc-300 text-right">
+                  {ownerSalePopup.paymentMethod}
+                </span>
+              </div>
+            )}
             {ownerSalePopup.customerEmail && (
               <div className="flex justify-between gap-2">
                 <span className="text-zinc-400">Buyer</span>
                 <span className="text-zinc-300 truncate max-w-[190px]">
                   {ownerSalePopup.customerEmail}
+                </span>
+              </div>
+            )}
+            {formatAddressLine(ownerSalePopup.billingAddress) && (
+              <div className="flex justify-between gap-2">
+                <span className="text-zinc-400">Billing</span>
+                <span className="text-zinc-300 text-right max-w-[190px]">
+                  {formatAddressLine(ownerSalePopup.billingAddress)}
+                </span>
+              </div>
+            )}
+            {formatAddressLine(ownerSalePopup.shippingAddress) && (
+              <div className="flex justify-between gap-2">
+                <span className="text-zinc-400">Shipping</span>
+                <span className="text-zinc-300 text-right max-w-[190px]">
+                  {formatAddressLine(ownerSalePopup.shippingAddress)}
                 </span>
               </div>
             )}

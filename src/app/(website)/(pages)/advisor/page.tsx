@@ -1,117 +1,169 @@
 "use client";
 
-import { useState } from "react";
+import React, { useEffect, useState } from "react";
+
+interface AdvisorActionItem {
+  id: string;
+  priority: "PO — Critical" | "Growth — High" | "Catalog — Medium";
+  title: string;
+  impactLabel: string;
+  detail: string;
+}
+
+interface AdvisorReport {
+  healthScore: number;
+  gradeLabel: string;
+  executiveSummary: string;
+  actions: AdvisorActionItem[];
+  source: "gemini" | "live-metrics";
+  generatedAt: string;
+}
+
+function priorityStyle(priority: AdvisorActionItem["priority"]): string {
+  switch (priority) {
+    case "PO — Critical":
+      return "border-rose-500/40 bg-rose-500/15 text-rose-300";
+    case "Growth — High":
+      return "border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
+    case "Catalog — Medium":
+      return "border-sky-500/40 bg-sky-500/15 text-sky-300";
+  }
+}
 
 export default function AdvisorPage() {
-  const [generating, setGenerating] = useState(false);
-  const [advisorState, setAdvisorState] = useState({
-    healthScore: 88,
-    summary:
-      "Store operations are stable with strong top-line conversion (4.8%). However, urgent supply chain bottlenecks on Winter Sports gear require immediate purchase orders to prevent $16,000+ in lost Q4 sales.",
-    actions: [
-      {
-        priority: "P0 — Critical",
-        title: "Immediate Restock: Carbon Snowboards",
-        reason: "Current inventory (7 units) will be depleted within 9 days based on search velocity.",
-        estimatedImpact: "+$7,984.00 protected revenue",
-      },
-      {
-        priority: "P1 — High",
-        title: "Competitor Price Arbitrage: Ski Jacket",
-        reason: "Our price ($189.99) is $29 below market average. Recommended price bump to $199.99 preserves margin without losing volume.",
-        estimatedImpact: "+$450.00 extra profit margin",
-      },
-      {
-        priority: "P2 — Medium",
-        title: "Re-Engage 48 At-Risk Shoppers",
-        reason: "Customer segmentation identified 48 shoppers inactive for 60+ days with high average historic cart values.",
-        estimatedImpact: "+12% win-back conversion rate",
-      },
-    ],
-  });
+  const [report, setReport] = useState<AdvisorReport | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  function handleRefreshAnalysis() {
-    setGenerating(true);
-    setTimeout(() => {
-      setGenerating(false);
-    }, 800);
+  async function loadAdvisorReport() {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/advisor", { cache: "no-store" });
+      const data = await res.json();
+
+      if (!res.ok || !data?.success || !data?.report) {
+        setError(data?.error || "Failed to generate live advisor report.");
+        return;
+      }
+
+      setReport(data.report);
+    } catch {
+      setError("Network error while synthesizing live store advisor data.");
+    } finally {
+      setLoading(false);
+    }
   }
 
+  useEffect(() => {
+    void loadAdvisorReport();
+  }, []);
+
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-10">
-      <div className="max-w-5xl mx-auto space-y-8">
-        
-        {/* Header */}
-        <div className="border-b border-slate-800 pb-5 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
+    <main className="min-h-screen bg-[#070b0a] text-zinc-100">
+      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-6">
+        <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5">
           <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-500/10 border border-purple-500/20 text-purple-400 text-xs font-semibold mb-2">
-              <span>🧠</span> Capstone: Autonomous Business Advisor
-            </div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">
+            <span className="inline-block rounded-full border border-purple-500/30 bg-purple-500/10 px-2.5 py-0.5 text-[11px] font-medium text-purple-300">
+              Live Store Synthesis{report ? ` • ${report.source}` : ""}
+            </span>
+            <h1 className="mt-1.5 text-xl font-bold text-white sm:text-2xl">
               Autonomous AI Store Advisor
             </h1>
-            <p className="text-xs text-slate-400 mt-1">
-              Consolidating inventory, competitor intelligence, RFM customer tiers, and Gemini reasoning to deliver executive guidance.
+            <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+              Consolidating live Shopify catalog inventory, order volume, and
+              store health into actionable recommendations.
             </p>
           </div>
 
           <button
-            onClick={handleRefreshAnalysis}
-            disabled={generating}
-            className="px-4 py-2.5 bg-purple-600 hover:bg-purple-500 disabled:bg-slate-800 text-white font-bold rounded-xl text-xs transition shadow-lg cursor-pointer"
+            type="button"
+            disabled={loading}
+            onClick={() => void loadAdvisorReport()}
+            className="rounded-xl bg-purple-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-purple-400 disabled:opacity-50 cursor-pointer"
           >
-            {generating ? "Synthesizing Store Data..." : "🔄 Re-Synthesize Advisor Data"}
+            {loading ? "Synthesizing..." : "Re-Synthesize Advisor Data"}
           </button>
-        </div>
+        </section>
 
-        {/* Health Score Overview */}
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-8 flex flex-col sm:flex-row justify-between items-center gap-6 shadow-2xl">
-          <div className="space-y-3 max-w-xl">
-            <span className="text-xs font-bold px-3 py-1 bg-purple-950 text-purple-400 border border-purple-800 rounded-full uppercase">
-              Overall Store Health Index
-            </span>
-            <h2 className="text-2xl font-bold text-white">Executive Synthesis Report</h2>
-            <p className="text-xs text-slate-400 leading-relaxed">{advisorState.summary}</p>
+        {error && (
+          <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200">
+            {error}
           </div>
+        )}
 
-          <div className="bg-slate-950 border border-slate-800 p-6 rounded-2xl text-center min-w-[180px]">
-            <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Health Rating</span>
-            <p className="text-4xl font-black text-emerald-400 font-mono mt-1">{advisorState.healthScore}/100</p>
-            <span className="text-[11px] text-emerald-400 font-semibold block pt-1">Grade: A (Optimal)</span>
-          </div>
-        </div>
-
-        {/* Actionable Executive Playbook */}
-        <div className="space-y-4">
-          <h3 className="text-sm font-bold text-white uppercase tracking-wider text-slate-300">
-            Recommended Action Items
-          </h3>
-
-          <div className="space-y-4">
-            {advisorState.actions.map((act, i) => (
-              <div key={i} className="bg-slate-900 border border-slate-800 hover:border-slate-700 p-6 rounded-2xl space-y-3 transition">
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-                  <span className={`px-2.5 py-0.5 rounded text-[10px] font-bold border ${
-                    act.priority.includes("Critical")
-                      ? "bg-rose-950 text-rose-400 border-rose-800"
-                      : act.priority.includes("High")
-                      ? "bg-amber-950 text-amber-400 border-amber-800"
-                      : "bg-blue-950 text-blue-400 border-blue-800"
-                  }`}>
-                    {act.priority}
-                  </span>
-                  <span className="text-emerald-400 font-mono font-bold text-xs bg-emerald-950/60 px-3 py-1 rounded-lg border border-emerald-800/60">
-                    Impact: {act.estimatedImpact}
-                  </span>
-                </div>
-
-                <h4 className="text-base font-bold text-white">{act.title}</h4>
-                <p className="text-xs text-slate-400 leading-relaxed">{act.reason}</p>
+        <section className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-6">
+            <div className="max-w-3xl space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-purple-300">
+                Overall Store Health Index
               </div>
-            ))}
-          </div>
-        </div>
+              <h2 className="text-lg font-bold text-white">
+                Executive Synthesis Report
+              </h2>
+              <p className="text-xs leading-relaxed text-zinc-300 sm:text-sm">
+                {loading
+                  ? "Analyzing live Shopify store data..."
+                  : report?.executiveSummary ||
+                    "No executive summary available yet."}
+              </p>
+            </div>
 
+            <div className="rounded-2xl border border-purple-500/30 bg-[#111916] px-6 py-4 text-center">
+              <div className="text-[11px] uppercase tracking-wider text-zinc-400">
+                Health Rating
+              </div>
+              <div className="mt-1 text-3xl font-extrabold text-emerald-400">
+                {loading ? "..." : `${report?.healthScore ?? 0}/100`}
+              </div>
+              <div className="mt-1 text-xs font-medium text-zinc-300">
+                {report?.gradeLabel || ""}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-base font-bold text-white">
+            Recommended Action Items
+          </h2>
+
+          {loading ? (
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 text-xs text-zinc-400">
+              Generating recommendations from live store metrics...
+            </div>
+          ) : !report || report.actions.length === 0 ? (
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 text-xs text-zinc-400">
+              No action items generated yet.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {report.actions.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${priorityStyle(
+                        item.priority
+                      )}`}
+                    >
+                      {item.priority}
+                    </span>
+                    <span className="rounded-full bg-emerald-500/10 px-3 py-0.5 text-xs font-semibold text-emerald-300">
+                      {item.impactLabel}
+                    </span>
+                  </div>
+                  <h3 className="text-base font-bold text-white">
+                    {item.title}
+                  </h3>
+                  <p className="text-xs text-zinc-300 sm:text-sm">{item.detail}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </main>
   );

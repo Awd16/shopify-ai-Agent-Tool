@@ -2,6 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { shopifyAdminRequest } from "../../../lib/shopify";
 
 type UserRole = "admin" | "customer";
+type PaymentMethodChoice = "cod" | "card";
+
+type AddressInfo = {
+  name?: string;
+  address1?: string;
+  city?: string;
+  country?: string;
+  phone?: string;
+};
 
 type BasePayload = {
   role?: UserRole;
@@ -45,6 +54,9 @@ type AssistantPayload = BasePayload &
         productTitle?: string;
         quantity?: number;
         customerEmail?: string;
+        paymentMethod?: PaymentMethodChoice;
+        billingAddress?: AddressInfo;
+        shippingAddress?: AddressInfo;
       }
   );
 
@@ -57,7 +69,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          error: "Access restricted: non-admin users can only browse products or place an order.",
+          error:
+            "Access restricted: non-admin users can only browse products or place an order.",
         },
         { status: 403 }
       );
@@ -72,10 +85,16 @@ export async function POST(req: NextRequest) {
         ]);
 
         const shopData = shopRes.ok ? await shopRes.json() : null;
-        const productsData = productsRes.ok ? await productsRes.json() : { products: [] };
-        const ordersData = ordersRes.ok ? await ordersRes.json() : { orders: [] };
+        const productsData = productsRes.ok
+          ? await productsRes.json()
+          : { products: [] };
+        const ordersData = ordersRes.ok
+          ? await ordersRes.json()
+          : { orders: [] };
 
-        const products = Array.isArray(productsData.products) ? productsData.products : [];
+        const products = Array.isArray(productsData.products)
+          ? productsData.products
+          : [];
         const orders = Array.isArray(ordersData.orders) ? ordersData.orders : [];
 
         const activeCount = products.filter(
@@ -98,13 +117,17 @@ export async function POST(req: NextRequest) {
 
       case "recent_orders": {
         const limit = Math.min(Math.max(Number(body.limit) || 10, 1), 25);
-        const res = await shopifyAdminRequest(`/orders.json?status=any&limit=${limit}`, {
-          method: "GET",
-        });
+        const res = await shopifyAdminRequest(
+          `/orders.json?status=any&limit=${limit}`,
+          { method: "GET" }
+        );
         const data = await res.json();
         if (!res.ok) {
           return NextResponse.json(
-            { success: false, error: data.errors || data.error || "Failed to fetch orders" },
+            {
+              success: false,
+              error: data.errors || data.error || "Failed to fetch orders",
+            },
             { status: res.status }
           );
         }
@@ -122,7 +145,10 @@ export async function POST(req: NextRequest) {
         const data = await res.json();
         if (!res.ok) {
           return NextResponse.json(
-            { success: false, error: data.errors || data.error || "Failed to fetch products" },
+            {
+              success: false,
+              error: data.errors || data.error || "Failed to fetch products",
+            },
             { status: res.status }
           );
         }
@@ -163,11 +189,16 @@ export async function POST(req: NextRequest) {
             { status: 400 }
           );
         }
-        const res = await shopifyAdminRequest(`/products/${id}.json`, { method: "GET" });
+        const res = await shopifyAdminRequest(`/products/${id}.json`, {
+          method: "GET",
+        });
         const data = await res.json();
         if (!res.ok) {
           return NextResponse.json(
-            { success: false, error: data.errors || data.error || "Product not found" },
+            {
+              success: false,
+              error: data.errors || data.error || "Product not found",
+            },
             { status: res.status }
           );
         }
@@ -199,14 +230,24 @@ export async function POST(req: NextRequest) {
           id: Number(id),
         };
 
-        if (body.updates.title !== undefined) productPayload.title = body.updates.title;
-        if (body.updates.body_html !== undefined) productPayload.body_html = body.updates.body_html;
+        if (body.updates.title !== undefined) {
+          productPayload.title = body.updates.title;
+        }
+        if (body.updates.body_html !== undefined) {
+          productPayload.body_html = body.updates.body_html;
+        }
         if (body.updates.product_type !== undefined) {
           productPayload.product_type = body.updates.product_type;
         }
-        if (body.updates.vendor !== undefined) productPayload.vendor = body.updates.vendor;
-        if (body.updates.tags !== undefined) productPayload.tags = body.updates.tags;
-        if (body.updates.status !== undefined) productPayload.status = body.updates.status;
+        if (body.updates.vendor !== undefined) {
+          productPayload.vendor = body.updates.vendor;
+        }
+        if (body.updates.tags !== undefined) {
+          productPayload.tags = body.updates.tags;
+        }
+        if (body.updates.status !== undefined) {
+          productPayload.status = body.updates.status;
+        }
 
         const hasPriceUpdate = body.updates.price !== undefined;
         const hasCompareUpdate = body.updates.compare_at_price !== undefined;
@@ -233,7 +274,9 @@ export async function POST(req: NextRequest) {
                     : String(body.updates.compare_at_price);
               }
               if (hasInventoryUpdate) {
-                nextVariant.inventory_quantity = Number(body.updates.inventory_quantity);
+                nextVariant.inventory_quantity = Number(
+                  body.updates.inventory_quantity
+                );
               }
               return nextVariant;
             }
@@ -248,7 +291,10 @@ export async function POST(req: NextRequest) {
 
         if (!res.ok) {
           return NextResponse.json(
-            { success: false, error: data.errors || data.error || "Failed to update product" },
+            {
+              success: false,
+              error: data.errors || data.error || "Failed to update product",
+            },
             { status: res.status }
           );
         }
@@ -260,7 +306,12 @@ export async function POST(req: NextRequest) {
         const id = String(body.productId || "").trim();
         const percentOff = Number(body.percentOff);
 
-        if (!id || Number.isNaN(percentOff) || percentOff <= 0 || percentOff >= 100) {
+        if (
+          !id ||
+          Number.isNaN(percentOff) ||
+          percentOff <= 0 ||
+          percentOff >= 100
+        ) {
           return NextResponse.json(
             {
               success: false,
@@ -309,7 +360,10 @@ export async function POST(req: NextRequest) {
 
         if (!putRes.ok) {
           return NextResponse.json(
-            { success: false, error: putData.errors || "Failed to apply discount." },
+            {
+              success: false,
+              error: putData.errors || "Failed to apply discount.",
+            },
             { status: putRes.status }
           );
         }
@@ -330,7 +384,9 @@ export async function POST(req: NextRequest) {
           );
         }
 
-        const lookupRes = await shopifyAdminRequest(`/products/${id}.json`, { method: "GET" });
+        const lookupRes = await shopifyAdminRequest(`/products/${id}.json`, {
+          method: "GET",
+        });
         const lookupData = await lookupRes.json();
         if (!lookupRes.ok || !lookupData.product) {
           return NextResponse.json(
@@ -356,7 +412,9 @@ export async function POST(req: NextRequest) {
           });
         }
 
-        const delRes = await shopifyAdminRequest(`/products/${id}.json`, { method: "DELETE" });
+        const delRes = await shopifyAdminRequest(`/products/${id}.json`, {
+          method: "DELETE",
+        });
         if (!delRes.ok) {
           const errText = await delRes.text();
           return NextResponse.json(
@@ -378,6 +436,8 @@ export async function POST(req: NextRequest) {
           .trim()
           .toLowerCase();
         const quantity = Math.max(1, Number(body.quantity) || 1);
+        const paymentMethod: PaymentMethodChoice =
+          body.paymentMethod === "card" ? "card" : "cod";
 
         if (!rawId && !query) {
           return NextResponse.json(
@@ -409,7 +469,9 @@ export async function POST(req: NextRequest) {
             method: "GET",
           });
           const listData = await listRes.json();
-          const products = Array.isArray(listData.products) ? listData.products : [];
+          const products = Array.isArray(listData.products)
+            ? listData.products
+            : [];
 
           const matches = products.filter(
             (p: { title?: string; status?: string }) =>
@@ -421,7 +483,9 @@ export async function POST(req: NextRequest) {
             return NextResponse.json(
               {
                 success: false,
-                error: `No active product matched "${body.productQuery || body.productTitle}".`,
+                error: `No active product matched "${
+                  body.productQuery || body.productTitle
+                }".`,
               },
               { status: 404 }
             );
@@ -442,7 +506,9 @@ export async function POST(req: NextRequest) {
 
             return NextResponse.json({
               success: false,
-              error: `Multiple products matched "${body.productQuery || body.productTitle}". Please specify the exact product name:\n${optionsList}`,
+              error: `Multiple products matched "${
+                body.productQuery || body.productTitle
+              }". Please specify the exact product name:\n${optionsList}`,
             });
           }
 
@@ -452,16 +518,51 @@ export async function POST(req: NextRequest) {
         const variant = targetProduct?.variants?.[0];
         if (!variant?.id) {
           return NextResponse.json(
-            { success: false, error: "No purchasable variant available for this product." },
+            {
+              success: false,
+              error: "No purchasable variant available for this product.",
+            },
             { status: 400 }
           );
         }
+
+        const formattedBilling = body.billingAddress
+          ? {
+              first_name:
+                body.billingAddress.name || body.customerEmail || "Customer",
+              address1: body.billingAddress.address1 || "",
+              city: body.billingAddress.city || "",
+              country: body.billingAddress.country || "",
+              phone: body.billingAddress.phone || "",
+            }
+          : undefined;
+
+        const formattedShipping = body.shippingAddress
+          ? {
+              first_name:
+                body.shippingAddress.name || body.customerEmail || "Customer",
+              address1: body.shippingAddress.address1 || "",
+              city: body.shippingAddress.city || "",
+              country: body.shippingAddress.country || "",
+              phone: body.shippingAddress.phone || "",
+            }
+          : formattedBilling;
+
+        const paymentLabel =
+          paymentMethod === "card"
+            ? "Card (Shopify Checkout)"
+            : "Cash on Delivery (COD)";
 
         const orderRes = await shopifyAdminRequest("/orders.json", {
           method: "POST",
           body: JSON.stringify({
             order: {
               email: body.customerEmail || undefined,
+              tags:
+                paymentMethod === "cod" ? "COD" : "Card-Checkout",
+              note: `Payment Method: ${paymentLabel}`,
+              billing_address: formattedBilling,
+              shipping_address: formattedShipping,
               line_items: [
                 {
                   variant_id: variant.id,
@@ -478,27 +579,37 @@ export async function POST(req: NextRequest) {
           return NextResponse.json(
             {
               success: false,
-              error: orderData.errors || orderData.error || "Could not create order.",
+              error:
+                orderData.errors || orderData.error || "Could not create order.",
             },
             { status: orderRes.status }
           );
         }
 
         const createdOrder = orderData.order;
+        const orderNumber = createdOrder?.order_number ?? createdOrder?.name;
+        const totalFormatted = createdOrder?.total_price
+          ? `${createdOrder.currency || "USD"} ${createdOrder.total_price}`
+          : undefined;
+
         const orderConfirmation = {
-          orderNumber: createdOrder?.order_number ?? createdOrder?.name,
+          orderNumber,
           orderId: createdOrder?.id,
           title: targetProduct?.title || "Shopify Order",
           quantity,
-          total: createdOrder?.total_price
-            ? `${createdOrder.currency || "USD"} ${createdOrder.total_price}`
-            : undefined,
+          total: totalFormatted,
+          paymentMethod: paymentLabel,
           checkoutUrl: createdOrder?.order_status_url,
+          customerEmail: body.customerEmail || createdOrder?.email || "Customer",
+          billingAddress: body.billingAddress,
+          shippingAddress: body.shippingAddress || body.billingAddress,
         };
 
         return NextResponse.json({
           success: true,
-          reply: `Order confirmed ${createdOrder?.name || `#${orderConfirmation.orderNumber || ""}`} — Total: ${orderConfirmation.total || ""}`.trim(),
+          reply: `Order confirmed ${
+            createdOrder?.name || (orderNumber ? `#${orderNumber}` : "")
+          } (${paymentLabel}) — Total: ${totalFormatted || ""}`.trim(),
           orderConfirmation,
           order: {
             id: createdOrder?.id,
@@ -507,15 +618,20 @@ export async function POST(req: NextRequest) {
             quantity,
             total_price: createdOrder?.total_price,
             currency: createdOrder?.currency,
+            paymentMethod: paymentLabel,
           },
         });
       }
 
       default:
-        return NextResponse.json({ success: false, error: "Unsupported action" }, { status: 400 });
+        return NextResponse.json(
+          { success: false, error: "Unsupported action" },
+          { status: 400 }
+        );
     }
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Assistant server error";
+    const message =
+      error instanceof Error ? error.message : "Assistant server error";
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }

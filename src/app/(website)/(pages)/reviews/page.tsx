@@ -1,186 +1,248 @@
 "use client";
 
-import { useState } from "react";
+import React, { useEffect, useState } from "react";
 
-interface SentimentResult {
-  sentiment: "Positive" | "Neutral" | "Negative";
-  score: number; // percentage
-  pros: string[];
-  cons: string[];
-  aiRecommendation: string;
+interface StoreProductOption {
+  id: string;
+  title: string;
+  productType: string;
 }
 
-export default function ReviewsPage() {
-  const [selectedProduct, setSelectedProduct] = useState("Thermal Waterproof Ski Jacket");
-  const [reviewInput, setReviewInput] = useState(
-    "The jacket kept me completely dry during heavy snowfall, and the zips are top quality. However, the sizing runs a bit small around the shoulders, and delivery took 2 days longer than expected."
-  );
+interface ReviewAnalysisResult {
+  productId: string;
+  productTitle: string;
+  sentimentLabel: "Positive" | "Mixed / Neutral" | "Negative";
+  satisfactionScore: number;
+  positiveHighlights: string[];
+  painPoints: string[];
+  recommendation: string;
+  source: "gemini" | "heuristic";
+}
 
+export default function ReviewsAiPage() {
+  const [products, setProducts] = useState<StoreProductOption[]>([]);
+  const [selectedProductId, setSelectedProductId] = useState("");
+  const [reviewText, setReviewText] = useState("");
+  const [analysis, setAnalysis] = useState<ReviewAnalysisResult | null>(null);
+  const [loadingProducts, setLoadingProducts] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
-  const [result, setResult] = useState<SentimentResult | null>({
-    sentiment: "Positive",
-    score: 78,
-    pros: ["Exceptional waterproof quality", "High-durability zips & lining"],
-    cons: ["Tight shoulder fit / sizing runs small", "Slight shipping delay"],
-    aiRecommendation:
-      "Update product description to advise customers to 'size up' if wearing heavy layers, and check logistics for courier SLA delays.",
-  });
+  const [error, setError] = useState<string | null>(null);
 
-  function handleAnalyze(e: React.FormEvent) {
+  useEffect(() => {
+    async function fetchProducts() {
+      setLoadingProducts(true);
+      try {
+        const res = await fetch("/api/reviews", { cache: "no-store" });
+        const data = await res.json();
+        if (res.ok && data?.success && Array.isArray(data.products)) {
+          setProducts(data.products);
+          if (data.products.length > 0) {
+            setSelectedProductId(data.products[0].id);
+          }
+        } else {
+          setError(data?.error || "Could not load live Shopify products.");
+        }
+      } catch {
+        setError("Network error while loading live Shopify products.");
+      } finally {
+        setLoadingProducts(false);
+      }
+    }
+    void fetchProducts();
+  }, []);
+
+  async function handleAnalyze(e: React.FormEvent) {
     e.preventDefault();
-    if (!reviewInput.trim()) return;
+    const trimmed = reviewText.trim();
+    if (!trimmed || analyzing) return;
 
     setAnalyzing(true);
+    setError(null);
 
-    // AI Analysis simulation with natural heuristic fallback
-    setTimeout(() => {
-      const lower = reviewInput.toLowerCase();
-      let sentiment: "Positive" | "Neutral" | "Negative" = "Positive";
-      let score = 85;
+    const selectedProduct = products.find((p) => p.id === selectedProductId);
 
-      if (lower.includes("bad") || lower.includes("terrible") || lower.includes("poor") || lower.includes("worst")) {
-        sentiment = "Negative";
-        score = 28;
-      } else if (lower.includes("small") || lower.includes("slow") || lower.includes("however") || lower.includes("okay")) {
-        sentiment = "Neutral";
-        score = 62;
+    try {
+      const res = await fetch("/api/reviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productId: selectedProduct?.id || selectedProductId,
+          productTitle: selectedProduct?.title || "Store Product",
+          reviewText: trimmed,
+        }),
+      });
+      const data = await res.json();
+
+      if (!res.ok || !data?.success || !data?.analysis) {
+        setError(data?.error || "Failed to analyze review.");
+        return;
       }
 
-      setResult({
-        sentiment,
-        score,
-        pros: ["Great fabric texture", "Sturdy packaging & construction"],
-        cons: ["Requires clearer sizing chart", "Delivery expectations need alignment"],
-        aiRecommendation:
-          "Highlight detailed chest/shoulder measurements in the sizing guide to minimize return rates.",
-      });
+      setAnalysis(data.analysis);
+    } catch {
+      setError("Network error while running sentiment analysis.");
+    } finally {
       setAnalyzing(false);
-    }, 600);
+    }
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-10">
-      <div className="max-w-5xl mx-auto space-y-8">
-        
-        {/* Header */}
-        <div className="border-b border-slate-800 pb-5">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold mb-2">
-            <span>⭐</span> Phase 3: AI Intelligence
-          </div>
-          <h1 className="text-3xl font-extrabold text-white tracking-tight">
+    <main className="min-h-screen bg-[#070b0a] text-zinc-100">
+      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-6">
+        <section className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5">
+          <span className="inline-block rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+            Live Catalog & Sentiment Engine
+          </span>
+          <h1 className="mt-1.5 text-xl font-bold text-white sm:text-2xl">
             Customer Review & Sentiment Analysis
           </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Feed customer feedback into Gemini to compute satisfaction scores, identify defects, and receive actionable business recommendations.
+          <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+            Select any live product from your Shopify store and enter customer
+            feedback to generate real-time satisfaction scores and seller
+            recommendations.
           </p>
-        </div>
+        </section>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          
-          {/* Input Form */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
-            <h2 className="text-sm font-bold text-white uppercase tracking-wider text-slate-300">
+        {error && (
+          <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200">
+            {error}
+          </div>
+        )}
+
+        <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <form
+            onSubmit={handleAnalyze}
+            className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 space-y-4"
+          >
+            <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-300">
               1. Review Input & Target Product
             </h2>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-400 mb-1.5">
-                Select Product
+            <div className="space-y-1.5">
+              <label
+                htmlFor="product-select"
+                className="block text-xs font-medium text-zinc-400"
+              >
+                Select Live Store Product
               </label>
               <select
-                value={selectedProduct}
-                onChange={(e) => setSelectedProduct(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                id="product-select"
+                disabled={loadingProducts || products.length === 0}
+                value={selectedProductId}
+                onChange={(e) => setSelectedProductId(e.target.value)}
+                className="w-full rounded-xl border border-white/[0.1] bg-[#070b0a] px-3.5 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
               >
-                <option>Thermal Waterproof Ski Jacket</option>
-                <option>CloudStride Running Shoes</option>
-                <option>The Draft Snowboard (Carbon)</option>
-                <option>Wireless Active Noise Earbuds</option>
+                {loadingProducts ? (
+                  <option value="">Loading live products...</option>
+                ) : products.length === 0 ? (
+                  <option value="">No products found in store</option>
+                ) : (
+                  products.map((prod) => (
+                    <option key={prod.id} value={prod.id}>
+                      {prod.title}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-400 mb-1.5">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="review-input"
+                className="block text-xs font-medium text-zinc-400"
+              >
                 Customer Review / Feedback Text
               </label>
               <textarea
-                rows={6}
-                value={reviewInput}
-                onChange={(e) => setReviewInput(e.target.value)}
-                placeholder="Paste customer reviews, feedback emails, or comment threads here..."
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl p-4 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 leading-relaxed"
+                id="review-input"
+                rows={5}
+                value={reviewText}
+                onChange={(e) => setReviewText(e.target.value)}
+                placeholder="Paste or type a customer review to analyze sentiment, highlights, and pain points..."
+                className="w-full rounded-xl border border-white/[0.1] bg-[#070b0a] p-3.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
               />
             </div>
 
             <button
-              onClick={handleAnalyze}
-              disabled={analyzing}
-              className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 text-white font-bold rounded-xl text-xs transition shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+              type="submit"
+              disabled={analyzing || !reviewText.trim()}
+              className="w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
             >
-              {analyzing ? "Gemini Evaluating Sentiment..." : "✨ Run AI Sentiment Analysis"}
+              {analyzing ? "Analyzing Review..." : "Run Live Sentiment Analysis"}
             </button>
-          </div>
+          </form>
 
-          {/* AI Sentiment Diagnostics */}
-          <div className="space-y-6">
-            {result && (
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
-                <div className="flex justify-between items-center border-b border-slate-800 pb-4">
-                  <div>
-                    <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Overall Sentiment</span>
-                    <h3 className={`text-xl font-extrabold ${
-                      result.sentiment === "Positive" ? "text-emerald-400" : result.sentiment === "Neutral" ? "text-amber-400" : "text-rose-400"
-                    }`}>
-                      {result.sentiment} ({result.score}% Satisfaction)
-                    </h3>
+          <div className="rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-300">
+                Live Analysis Output
+              </h2>
+              {analysis && (
+                <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] text-zinc-300">
+                  Engine: {analysis.source}
+                </span>
+              )}
+            </div>
+
+            {!analysis ? (
+              <p className="text-xs text-zinc-400">
+                Select a product from your store, enter a customer review on the
+                left, and run analysis to see results here.
+              </p>
+            ) : (
+              <div className="space-y-4 text-xs sm:text-sm">
+                <div className="rounded-xl border border-white/[0.08] bg-[#111916] p-4">
+                  <div className="text-xs text-zinc-400">
+                    {analysis.productTitle}
                   </div>
-                  <div className="text-right">
-                    <span className="text-2xl">
-                      {result.sentiment === "Positive" ? "😊" : result.sentiment === "Neutral" ? "😐" : "😡"}
-                    </span>
+                  <div className="mt-1 text-xl font-bold text-emerald-400">
+                    {analysis.sentimentLabel} ({analysis.satisfactionScore}%
+                    Satisfaction)
                   </div>
                 </div>
 
-                {/* Pros and Cons */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="bg-slate-950/70 border border-emerald-900/40 p-4 rounded-xl space-y-2">
-                    <span className="text-[11px] font-bold text-emerald-400">👍 Positive Highlights</span>
-                    <ul className="text-xs text-slate-300 space-y-1">
-                      {result.pros.map((p, idx) => (
-                        <li key={idx} className="flex items-start gap-1.5">
-                          <span className="text-emerald-400">✓</span> {p}
-                        </li>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl border border-white/[0.08] bg-[#111916] p-3.5 space-y-1.5">
+                    <div className="text-xs font-semibold text-emerald-300">
+                      Positive Highlights
+                    </div>
+                    <ul className="space-y-1 text-xs text-zinc-300">
+                      {analysis.positiveHighlights.map((h, i) => (
+                        <li key={i}>• {h}</li>
                       ))}
                     </ul>
                   </div>
 
-                  <div className="bg-slate-950/70 border border-rose-900/40 p-4 rounded-xl space-y-2">
-                    <span className="text-[11px] font-bold text-rose-400">👎 Critical Pain Points</span>
-                    <ul className="text-xs text-slate-300 space-y-1">
-                      {result.cons.map((c, idx) => (
-                        <li key={idx} className="flex items-start gap-1.5">
-                          <span className="text-rose-400">✗</span> {c}
-                        </li>
-                      ))}
-                    </ul>
+                  <div className="rounded-xl border border-white/[0.08] bg-[#111916] p-3.5 space-y-1.5">
+                    <div className="text-xs font-semibold text-amber-300">
+                      Critical Pain Points
+                    </div>
+                    {analysis.painPoints.length === 0 ? (
+                      <div className="text-xs text-zinc-400">
+                        No major pain points detected.
+                      </div>
+                    ) : (
+                      <ul className="space-y-1 text-xs text-zinc-300">
+                        {analysis.painPoints.map((p, i) => (
+                          <li key={i}>• {p}</li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 </div>
 
-                {/* AI Seller Advisory */}
-                <div className="bg-blue-950/40 border border-blue-800/50 p-4 rounded-xl space-y-2">
-                  <span className="text-[11px] font-bold text-blue-300 flex items-center gap-1.5">
-                    <span>💡</span> Gemini Seller Recommendation
-                  </span>
-                  <p className="text-xs text-slate-300 leading-relaxed">
-                    {result.aiRecommendation}
+                <div className="rounded-xl border border-white/[0.08] bg-[#111916] p-3.5 space-y-1">
+                  <div className="text-xs font-semibold text-sky-300">
+                    Seller Recommendation
+                  </div>
+                  <p className="text-xs text-zinc-300">
+                    {analysis.recommendation}
                   </p>
                 </div>
               </div>
             )}
           </div>
-
-        </div>
-
+        </section>
       </div>
     </main>
   );
