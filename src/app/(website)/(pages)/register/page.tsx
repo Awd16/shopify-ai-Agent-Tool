@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ADMIN_EMAIL, isAzibAdmin } from "../../../../lib/auth-role";
 
 const DEFAULT_STORE_DOMAIN =
   process.env.NEXT_PUBLIC_SHOPIFY_STORE_DOMAIN ||
@@ -35,23 +36,29 @@ export default function RegisterPage() {
       return;
     }
 
+    const isAdminUser =
+      normalizedEmail === ADMIN_EMAIL.toLowerCase() ||
+      isAzibAdmin({ name: trimmedName, email: normalizedEmail });
     const userRecord = {
       name: trimmedName,
       email: normalizedEmail,
       password: trimmedPassword,
       storeDomain: DEFAULT_STORE_DOMAIN,
+      role: isAdminUser ? "admin" : "customer",
     };
 
     localStorage.setItem("user", JSON.stringify(userRecord));
-    localStorage.setItem("is_admin", "false");
-    localStorage.setItem("is_logged_in", "false");
-    localStorage.setItem("isLoggedIn", "false");
+    localStorage.setItem("is_admin", isAdminUser ? "true" : "false");
+    localStorage.setItem("is_logged_in", "true");
+    localStorage.setItem("isLoggedIn", "true");
+    localStorage.setItem("user_name", trimmedName);
+    localStorage.setItem("user_email", normalizedEmail);
     window.dispatchEvent(new Event("storage"));
 
-    setMsg("Account created successfully! Redirecting to sign in...");
+    setMsg("Account created successfully! Opening your workspace...");
 
     setTimeout(() => {
-      router.push("/login");
+      router.push("/ai-chatbot");
     }, 700);
   }
 

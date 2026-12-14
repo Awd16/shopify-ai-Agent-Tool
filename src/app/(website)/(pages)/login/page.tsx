@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ADMIN_EMAIL, isAzibAdmin } from "../../../../lib/auth-role";
@@ -16,12 +16,23 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    const isLoggedIn =
+      localStorage.getItem("is_logged_in") === "true" ||
+      localStorage.getItem("isLoggedIn") === "true";
+
+    if (isLoggedIn) {
+      router.replace("/ai-chatbot");
+    }
+  }, [router]);
+
   function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setError("");
 
     const normalizedEmail = email.trim().toLowerCase();
     const trimmedPassword = password.trim();
+
     const rawUser = localStorage.getItem("user");
 
     if (!rawUser) {
@@ -55,7 +66,6 @@ export default function LoginPage() {
     const isAdminUser =
       normalizedEmail === ADMIN_EMAIL.toLowerCase() ||
       isAzibAdmin({ name: storedName, email: storedEmail });
-
     const resolvedDomain =
       (parsedUser.storeDomain || "").trim() || DEFAULT_STORE_DOMAIN;
 
@@ -72,7 +82,10 @@ export default function LoginPage() {
     localStorage.setItem("is_logged_in", "true");
     localStorage.setItem("isLoggedIn", "true");
     localStorage.setItem("is_admin", isAdminUser ? "true" : "false");
-    localStorage.setItem("user_name", storedName || (isAdminUser ? "Azib Butt" : "User"));
+    localStorage.setItem(
+      "user_name",
+      storedName || (isAdminUser ? "Azib Butt" : "User")
+    );
     localStorage.setItem("user_email", storedEmail);
     window.dispatchEvent(new Event("storage"));
 
