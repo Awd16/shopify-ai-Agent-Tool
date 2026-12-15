@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { isAzibAdmin } from "../../../lib/auth-role";
 
@@ -9,7 +10,7 @@ const MODULES = [
     title: "AI Shopping & Store Assistant",
     tag: "Core Copilot",
     description:
-      "Search products, generate descriptions, manage catalog items, and handle customer orders in one workspace.",
+      "Search products, enter delivery details, choose COD or Card checkout, and place orders cleanly.",
     href: "/ai-chatbot",
     cta: "Open AI Chatbot",
     adminOnly: false,
@@ -34,21 +35,55 @@ const MODULES = [
   },
 ];
 
+function hasValidToken(token: string | null): boolean {
+  if (!token) return false;
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padLength = (4 - (base64.length % 4)) % 4;
+    const payload = JSON.parse(atob(base64 + "=".repeat(padLength)));
+    return (
+      typeof payload?.exp === "number" &&
+      payload.exp > Math.floor(Date.now() / 1000)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export default function HomePage() {
+  const router = useRouter();
+  const [ready, setReady] = useState(false);
   const [userName, setUserName] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
 
   useEffect(() => {
     const sync = () => {
+      const token = localStorage.getItem("token");
+      if (!hasValidToken(token)) {
+        localStorage.removeItem("token");
+        localStorage.removeItem("is_logged_in");
+        router.replace("/login");
+        return;
+      }
+
       try {
         const rawUser = localStorage.getItem("user");
         const name = localStorage.getItem("user_name") || "";
         const email = localStorage.getItem("user_email") || "";
-        let parsed: { name?: string; email?: string } = { name, email };
+        let parsed: { name?: string; email?: string; role?: string } = {
+          name,
+          email,
+        };
 
         if (rawUser) {
           const u = JSON.parse(rawUser);
-          parsed = { name: u.name || name, email: u.email || email };
+          parsed = {
+            name: u.name || name,
+            email: u.email || email,
+            role: u.role,
+          };
         }
 
         const logged =
@@ -56,24 +91,37 @@ export default function HomePage() {
           localStorage.getItem("isLoggedIn") === "true";
         const adminFlag = localStorage.getItem("is_admin") === "true";
 
-        setUserName(parsed.name || "");
+        setUserName(parsed.name || parsed.email || "");
         setIsAdmin(logged && (adminFlag || isAzibAdmin(parsed)));
       } catch {
         setUserName("");
         setIsAdmin(false);
       }
+
+      setReady(true);
     };
 
     sync();
     window.addEventListener("storage", sync);
-    return () => window.removeEventListener("storage", sync);
-  }, []);
+    window.addEventListener("auth-state-changed", sync);
+    return () => {
+      window.removeEventListener("storage", sync);
+      window.removeEventListener("auth-state-changed", sync);
+    };
+  }, [router]);
+
+  if (!ready) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-[#080d0b] text-zinc-400 text-sm">
+        Checking session...
+      </main>
+    );
+  }
 
   const visibleModules = MODULES.filter((m) => !m.adminOnly || isAdmin);
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6 space-y-10">
-      {/* Hero Banner */}
       <section className="rounded-2xl border border-white/[0.08] bg-gradient-to-br from-[#0e1814] via-[#0c1210] to-[#080d0b] p-6 sm:p-10 shadow-xl">
         <div className="max-w-3xl space-y-4">
           <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
@@ -101,16 +149,15 @@ export default function HomePage() {
               Launch AI Assistant
             </Link>
             <Link
-              href="/catalog"
+              href="/dashboard"
               className="rounded-xl border border-white/[0.1] bg-[#111916] px-5 py-2.5 text-sm font-medium text-zinc-200 transition hover:border-emerald-500/40 hover:text-white"
             >
-              Browse Catalog
+              Open Dashboard
             </Link>
           </div>
         </div>
       </section>
 
-      {/* Platform Modules Grid */}
       <section className="space-y-4">
         <div className="flex items-end justify-between border-b border-white/[0.07] pb-3">
           <div>

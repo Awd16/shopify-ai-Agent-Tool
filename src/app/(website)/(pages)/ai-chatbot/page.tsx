@@ -99,36 +99,122 @@ interface SavedChatEntry {
 }
 
 const OWNER_SALES_QUEUE_KEY = "obsidian_owner_sales_queue";
-const SAVED_CHATS_INDEX_KEY = "obsidian_saved_chats_index";
+const ADMIN_EMAIL = "azibbutt94@gmail.com";
 
 const INITIAL_MESSAGES: ChatMessage[] = [
   {
     id: "welcome",
     role: "assistant",
-    text: "Welcome To The Store Assistant! "
-  }
+    text: "Welcome To The Store Assistant!",
+  },
 ];
 
 const QUICK_ACTIONS = [
   { label: "Store summary", type: "store_overview", prompt: "store overview" },
   { label: "All products", type: "list_products", prompt: "list products" },
   { label: "Recent orders", type: "recent_orders", prompt: "recent orders" },
-  { label: "Draft items", type: "list_products", prompt: "search draft", query: "draft" },
+  {
+    label: "Draft items",
+    type: "list_products",
+    prompt: "search draft",
+    query: "draft",
+  },
 ];
 
-function getChatStorageKey(isAdmin: boolean, email?: string | null) {
-  const cleanEmail = (email || "").trim().toLowerCase();
-  if (isAdmin) {
-    return `obsidian_chat_admin_${cleanEmail || "azibbutt94@gmail.com"}`;
-  }
-  return `obsidian_chat_customer_${cleanEmail || "guest"}`;
+function isAdminEmail(email?: string | null): boolean {
+  return (email || "").trim().toLowerCase() === ADMIN_EMAIL;
 }
 
-function getPushStorageKey(isAdmin: boolean, email?: string | null) {
+function getChatStorageKey(isAdmin: boolean, email?: string | null): string {
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (isAdmin) {
+    return `obsidian_chat_admin_${cleanEmail || ADMIN_EMAIL}`;
+  }
+  return `obsidian_chat_customer_session_${cleanEmail || "guest"}`;
+}
+
+function getPushStorageKey(isAdmin: boolean, email?: string | null): string {
   const cleanEmail = (email || "").trim().toLowerCase();
   return `obsidian_push_${isAdmin ? "admin" : "customer"}_${
-    cleanEmail || "azibbutt94@gmail.com"
+    cleanEmail || ADMIN_EMAIL
   }`;
+}
+
+function getAdminSavedChatsIndexKey(
+  isAdmin: boolean,
+  email?: string | null
+): string | null {
+  if (!isAdmin || !isAdminEmail(email)) return null;
+  return `obsidian_admin_saved_chats_index_${ADMIN_EMAIL}`;
+}
+
+function loadAdminSavedChats(
+  isAdmin: boolean,
+  email?: string | null
+): SavedChatEntry[] {
+  if (typeof window === "undefined") return [];
+  const indexKey = getAdminSavedChatsIndexKey(isAdmin, email);
+  if (!indexKey) return [];
+  try {
+    const raw = window.localStorage.getItem(indexKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveAdminChatEntry(
+  isAdmin: boolean,
+  email: string | null,
+  chatKey: string,
+  msgs: ChatMessage[]
+): SavedChatEntry[] {
+  if (typeof window === "undefined") return [];
+  const indexKey = getAdminSavedChatsIndexKey(isAdmin, email);
+  if (!indexKey) return [];
+  try {
+    const current = loadAdminSavedChats(isAdmin, email);
+    const lastMsg = [...msgs].reverse().find((m) => m.id !== "welcome");
+    const entry: SavedChatEntry = {
+      key: chatKey,
+      label: `Admin (${ADMIN_EMAIL})`,
+      updatedAt: new Date().toLocaleTimeString(),
+      preview: lastMsg?.text || "Saved admin conversation",
+      messages: msgs,
+    };
+    const next = [
+      entry,
+      ...current.filter((item) => item.key !== chatKey),
+    ].slice(0, 20);
+    window.localStorage.setItem(indexKey, JSON.stringify(next));
+    return next;
+  } catch {
+    return [];
+  }
+}
+
+function deleteAdminChatEntry(
+  isAdmin: boolean,
+  email: string | null,
+  targetKey: string
+): SavedChatEntry[] {
+  if (typeof window === "undefined") return [];
+  const indexKey = getAdminSavedChatsIndexKey(isAdmin, email);
+  if (!indexKey) return [];
+  try {
+    const next = loadAdminSavedChats(isAdmin, email).filter(
+      (item) => item.key !== targetKey
+    );
+    window.localStorage.setItem(indexKey, JSON.stringify(next));
+    if (window.localStorage.getItem(targetKey)) {
+      window.localStorage.removeItem(targetKey);
+    }
+    return next;
+  } catch {
+    return [];
+  }
 }
 
 function readAuthFromStorage(): { isAdmin: boolean; email: string | null } {
@@ -138,7 +224,8 @@ function readAuthFromStorage(): { isAdmin: boolean; email: string | null } {
 
   const isLoggedIn =
     window.localStorage.getItem("is_logged_in") === "true" ||
-    window.localStorage.getItem("isLoggedIn") === "true";
+    window.localStorage.getItem("isLoggedIn") === "true" ||
+    Boolean(window.localStorage.getItem("token"));
 
   if (!isLoggedIn) {
     return { isAdmin: false, email: null };
@@ -147,6 +234,7 @@ function readAuthFromStorage(): { isAdmin: boolean; email: string | null } {
   try {
     const rawUser =
       window.localStorage.getItem("user") ||
+      window.localStorage.getItem("auth_user") ||
       window.localStorage.getItem("authUser") ||
       window.localStorage.getItem("currentUser");
 
@@ -161,8 +249,10 @@ function readAuthFromStorage(): { isAdmin: boolean; email: string | null } {
           ? String(parsed?.role || "").toLowerCase()
           : "";
       const isAdmin =
-        role === "admin" ||
-        String(email || "").trim().toLowerCase() === "azibbutt94@gmail.com";
+        isAdminEmail(email) ||
+        (role === "admin" &&
+          (isAdminEmail(email) ||
+            window.localStorage.getItem("is_admin") === "true"));
       return { isAdmin, email };
     }
   } catch {
@@ -173,8 +263,7 @@ function readAuthFromStorage(): { isAdmin: boolean; email: string | null } {
     window.localStorage.getItem("userEmail") ||
     window.localStorage.getItem("user_email") ||
     window.localStorage.getItem("email");
-  const isAdmin =
-    String(directEmail || "").trim().toLowerCase() === "azibbutt94@gmail.com";
+  const isAdmin = isAdminEmail(directEmail);
   return { isAdmin, email: directEmail };
 }
 
@@ -193,7 +282,8 @@ function enqueueOwnerSaleAlert(sale: OwnerSaleAlert) {
     const existing: OwnerSaleAlert[] = raw ? JSON.parse(raw) : [];
     const nextEntry: OwnerSaleAlert = {
       ...sale,
-      id: sale.id || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id:
+        sale.id || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       createdAt: sale.createdAt || new Date().toLocaleTimeString(),
     };
     window.localStorage.setItem(
@@ -212,50 +302,6 @@ function consumeOwnerSaleQueue(): OwnerSaleAlert[] {
     if (!raw) return [];
     const parsed: OwnerSaleAlert[] = JSON.parse(raw);
     window.localStorage.removeItem(OWNER_SALES_QUEUE_KEY);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function syncSavedChatsIndex(
-  key: string,
-  isAdmin: boolean,
-  email: string | null,
-  msgs: ChatMessage[]
-) {
-  if (typeof window === "undefined") return;
-  try {
-    const rawIdx = window.localStorage.getItem(SAVED_CHATS_INDEX_KEY);
-    const list: SavedChatEntry[] = rawIdx ? JSON.parse(rawIdx) : [];
-    const lastUserOrBot = [...msgs].reverse().find((m) => m.id !== "welcome");
-    const entry: SavedChatEntry = {
-      key,
-      label: isAdmin
-        ? `Admin Chat (${email || "azibbutt94@gmail.com"})`
-        : `Customer Chat (${email || "Guest"})`,
-      updatedAt: new Date().toLocaleTimeString(),
-      preview: lastUserOrBot?.text || "Saved conversation",
-      messages: msgs,
-    };
-    const filtered = Array.isArray(list)
-      ? list.filter((item) => item.key !== key)
-      : [];
-    window.localStorage.setItem(
-      SAVED_CHATS_INDEX_KEY,
-      JSON.stringify([entry, ...filtered].slice(0, 15))
-    );
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-function loadSavedChatsIndex(): SavedChatEntry[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const rawIdx = window.localStorage.getItem(SAVED_CHATS_INDEX_KEY);
-    if (!rawIdx) return [];
-    const parsed = JSON.parse(rawIdx);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -473,11 +519,11 @@ export default function AiChatbotPage() {
   const [shippingCity, setShippingCity] = useState("");
   const [shippingCountry, setShippingCountry] = useState("");
 
-  // Saved Chats modal state
+  // Admin-only Saved Chats state
   const [savedChatsOpen, setSavedChatsOpen] = useState(false);
   const [savedChatsList, setSavedChatsList] = useState<SavedChatEntry[]>([]);
 
-  // Push alert state (Admin only, persisted in localStorage)
+  // Push alert state (Admin only)
   const [pushEnabled, setPushEnabled] = useState(false);
   const pushNoticeSentRef = useRef(false);
   const lastPollRef = useRef<string>("");
@@ -561,6 +607,37 @@ export default function AiChatbotPage() {
     };
   }
 
+  function writeMessages(key: string, nextMessages: ChatMessage[]) {
+    if (!isAdmin || !isAdminEmail(userEmail)) {
+      setSavedChatsList([]);
+      setSavedChatsOpen(false);
+      setSaveStatus("idle");
+      return;
+    }
+
+    try {
+      window.localStorage.setItem(key, JSON.stringify(nextMessages));
+      const updatedIndex = saveAdminChatEntry(
+        isAdmin,
+        userEmail,
+        key,
+        nextMessages
+      );
+      setSavedChatsList(updatedIndex);
+      setSaveStatus("saved");
+    } catch (err) {
+      console.warn("Could not save admin chat to localStorage:", err);
+    }
+  }
+
+  function commitMessages(updater: (prev: ChatMessage[]) => ChatMessage[]) {
+    setMessages((prev) => {
+      const next = updater(prev);
+      writeMessages(storageKey, next);
+      return next;
+    });
+  }
+
   function openAddressFormForDraft(draft: PendingOrderDraft) {
     setPendingOrderDraft(draft);
     setAddressFormError(null);
@@ -631,28 +708,26 @@ export default function AiChatbotPage() {
     });
   }
 
-  function writeMessages(key: string, nextMessages: ChatMessage[]) {
-    try {
-      window.localStorage.setItem(key, JSON.stringify(nextMessages));
-      syncSavedChatsIndex(key, isAdmin, userEmail, nextMessages);
-      setSavedChatsList(loadSavedChatsIndex());
-      setSaveStatus("saved");
-    } catch (err) {
-      console.warn("Could not save chat to localStorage:", err);
-    }
-  }
-
-  function commitMessages(updater: (prev: ChatMessage[]) => ChatMessage[]) {
-    setMessages((prev) => {
-      const next = updater(prev);
-      writeMessages(storageKey, next);
-      return next;
-    });
-  }
-
   useEffect(() => {
-    setAuthState(readAuthFromStorage());
-    setSavedChatsList(loadSavedChatsIndex());
+    const syncAuth = () => {
+      const auth = readAuthFromStorage();
+      setAuthState(auth);
+      if (auth.isAdmin && isAdminEmail(auth.email)) {
+        setSavedChatsList(loadAdminSavedChats(auth.isAdmin, auth.email));
+      } else {
+        setSavedChatsList([]);
+        setSavedChatsOpen(false);
+        setSaveStatus("idle");
+      }
+    };
+
+    syncAuth();
+    window.addEventListener("storage", syncAuth);
+    window.addEventListener("auth-state-changed", syncAuth);
+    return () => {
+      window.removeEventListener("storage", syncAuth);
+      window.removeEventListener("auth-state-changed", syncAuth);
+    };
   }, []);
 
   useEffect(() => {
@@ -681,6 +756,14 @@ export default function AiChatbotPage() {
   }, [isAdmin, pushStorageKey]);
 
   useEffect(() => {
+    if (!isAdmin || !isAdminEmail(userEmail)) {
+      setMessages(INITIAL_MESSAGES);
+      setSavedChatsList([]);
+      setSavedChatsOpen(false);
+      setSaveStatus("idle");
+      return;
+    }
+
     try {
       const saved = window.localStorage.getItem(storageKey);
       if (saved) {
@@ -688,16 +771,17 @@ export default function AiChatbotPage() {
         if (Array.isArray(parsed) && parsed.length > 0) {
           setMessages(parsed);
           setSaveStatus("saved");
+          setSavedChatsList(loadAdminSavedChats(isAdmin, userEmail));
           return;
         }
       }
     } catch (err) {
-      console.warn("Could not load saved chat from localStorage:", err);
+      console.warn("Could not load saved admin chat from localStorage:", err);
     }
 
     setMessages(INITIAL_MESSAGES);
-    writeMessages(storageKey, INITIAL_MESSAGES);
-  }, [storageKey]);
+    setSavedChatsList(loadAdminSavedChats(isAdmin, userEmail));
+  }, [storageKey, isAdmin, userEmail]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -1033,41 +1117,38 @@ export default function AiChatbotPage() {
         userEmail
       );
 
+      if (createdOrder) {
+        triggerOrderPopup(createdOrder);
+        triggerOwnerSaleAlert({
+          orderNumber: createdOrder.orderNumber,
+          productTitle: createdOrder.title,
+          quantity: createdOrder.quantity || 1,
+          total: createdOrder.total,
+          paymentMethod: createdOrder.paymentMethod || effectivePaymentLabel,
+          customerEmail: createdOrder.customerEmail || userEmail || "Customer",
+          billingAddress: createdOrder.billingAddress || effectiveBilling,
+          shippingAddress: createdOrder.shippingAddress || effectiveShipping,
+        });
+      }
+
       commitMessages((prev) => [
         ...prev,
         {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           role: "assistant",
           text: formattedText,
-          products: Array.isArray(data?.products)
-            ? data.products
-            : data?.product
-            ? [data.product]
-            : undefined,
+          products: Array.isArray(data?.products) ? data.products : undefined,
           orders: Array.isArray(data?.orders) ? data.orders : undefined,
+          order: createdOrder,
         },
       ]);
-
-      if (createdOrder) {
-        triggerOrderPopup(createdOrder);
-        triggerOwnerSaleAlert({
-          orderNumber: createdOrder.orderNumber,
-          productTitle: createdOrder.title,
-          quantity: createdOrder.quantity ?? 1,
-          total: createdOrder.total,
-          paymentMethod: createdOrder.paymentMethod || effectivePaymentLabel,
-          customerEmail: createdOrder.customerEmail || userEmail || "Customer",
-          billingAddress: createdOrder.billingAddress,
-          shippingAddress: createdOrder.shippingAddress,
-        });
-      }
     } catch {
       commitMessages((prev) => [
         ...prev,
         {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           role: "assistant",
-          text: "Network error while contacting /api/assistant.",
+          text: "Network error while contacting the assistant.",
         },
       ]);
     } finally {
@@ -1075,1028 +1156,685 @@ export default function AiChatbotPage() {
     }
   }
 
-  function handleFormSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!input.trim() || loading) return;
-    const text = input;
-    setInput("");
-    void sendToAssistant(text);
-  }
-
-  function handleClearChat() {
-    setMessages(INITIAL_MESSAGES);
-    setOrderBanner(null);
-    setPendingOrderDraft(null);
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(INITIAL_MESSAGES));
-      syncSavedChatsIndex(storageKey, isAdmin, userEmail, INITIAL_MESSAGES);
-      setSavedChatsList(loadSavedChatsIndex());
-      setSaveStatus("saved");
-    } catch {
-      // Ignore storage errors
-    }
-  }
-
-  function handleOpenSavedChat(entry: SavedChatEntry) {
-    setMessages(entry.messages);
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(entry.messages));
-    } catch {
-      // Ignore storage errors
-    }
-    setSavedChatsOpen(false);
-  }
-
-  function openProductEdit(prod: ShopifyProduct) {
-    const firstVariant = prod.variants?.[0];
-    setEditingProduct(prod);
-    setEditTitle(prod.title || "");
-    setEditPrice(firstVariant?.price || "");
-    setEditCompareAtPrice(firstVariant?.compare_at_price || "");
+  function startEditing(product: ShopifyProduct) {
+    const v = product.variants?.[0];
+    setEditingProduct(product);
+    setEditTitle(product.title || "");
+    setEditPrice(v?.price ? String(v.price) : "");
+    setEditCompareAtPrice(v?.compare_at_price ? String(v.compare_at_price) : "");
     setEditInventory(
-      firstVariant?.inventory_quantity !== undefined
-        ? String(firstVariant.inventory_quantity)
+      typeof v?.inventory_quantity === "number"
+        ? String(v.inventory_quantity)
         : ""
     );
-    setEditProductType(prod.product_type || "");
-    setEditVendor(prod.vendor || "");
-    setEditTags(prod.tags || "");
-    setEditDescription((prod.body_html || "").replace(/<[^>]+>/g, ""));
-    const st = prod.status;
+    setEditProductType(product.product_type || "");
+    setEditVendor(product.vendor || "");
+    setEditTags(product.tags || "");
+    setEditDescription(product.body_html || "");
+    const st = String(product.status || "active").toLowerCase();
     setEditStatus(st === "draft" || st === "archived" ? st : "active");
   }
 
-  function handleApplyPercentInEditor(percentOff: number) {
-    const basePrice = Number(editCompareAtPrice || editPrice);
-    if (!Number.isFinite(basePrice) || basePrice <= 0) return;
-    if (!editCompareAtPrice) {
-      setEditCompareAtPrice(basePrice.toFixed(2));
-    }
-    const discounted = (basePrice * (1 - percentOff / 100)).toFixed(2);
-    setEditPrice(discounted);
-  }
-
-  async function handleSaveEdit(e: React.FormEvent) {
+  async function handleSaveProductEdit(e: React.FormEvent) {
     e.preventDefault();
-    if (!editingProduct) return;
-
+    if (!editingProduct || !isAdmin) return;
     const target = editingProduct;
     setEditingProduct(null);
-
-    await sendToAssistant(`Update product #${target.id}`, {
+    await sendToAssistant(`Edit ${target.title}`, {
       type: "update_product",
       productId: target.id,
-      updates: {
-        title: editTitle.trim() || target.title,
-        price: editPrice.trim() || undefined,
-        compare_at_price: editCompareAtPrice.trim() || null,
-        inventory_quantity:
-          editInventory.trim() !== ""
-            ? Number(editInventory.trim())
-            : undefined,
-        product_type: editProductType.trim(),
-        vendor: editVendor.trim(),
-        tags: editTags.trim(),
-        body_html: editDescription.trim()
-          ? `<p>${editDescription.trim()}</p>`
-          : "",
-        status: editStatus,
-      },
+      title: editTitle.trim() || target.title,
+      price: editPrice.trim() || undefined,
+      compareAtPrice: editCompareAtPrice.trim() || undefined,
+      inventoryQuantity:
+        editInventory.trim() !== "" ? Number(editInventory) : undefined,
+      productType: editProductType.trim(),
+      vendor: editVendor.trim(),
+      tags: editTags.trim(),
+      description: editDescription.trim(),
+      status: editStatus,
       role: "admin",
     });
   }
 
   async function handleConfirmDelete() {
-    if (!pendingDelete) return;
+    if (!pendingDelete || !isAdmin) return;
     const target = pendingDelete;
     setPendingDelete(null);
-
-    await sendToAssistant(`Delete product "${target.title}" (#${target.id})`, {
+    await sendToAssistant(`Delete ${target.title}`, {
       type: "delete_product",
       productId: target.id,
-      confirmed: true,
+      title: target.title,
       role: "admin",
     });
   }
 
+  function handleClearCurrentChat() {
+    setMessages(INITIAL_MESSAGES);
+    try {
+      window.localStorage.removeItem(storageKey);
+      if (isAdmin && isAdminEmail(userEmail)) {
+        setSavedChatsList(deleteAdminChatEntry(isAdmin, userEmail, storageKey));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    setSaveStatus("idle");
+    setOrderBanner(null);
+  }
+
   return (
-    <main className="min-h-screen bg-[#070b0a] text-zinc-100">
-      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 space-y-5">
-        <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#0c1210] p-5">
+    <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 space-y-6 text-zinc-100">
+      {/* Header & Controls */}
+      <section className="rounded-2xl border border-zinc-800 bg-[#0c1210] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-xl font-bold text-white sm:text-2xl">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-bold text-white">
                 Product Assistant
               </h1>
               <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
                 {isAdmin ? "Admin Mode" : "Customer Mode"}
               </span>
-              {saveStatus === "saved" && (
-                <span className="rounded-full border border-white/[0.08] bg-[#111916] px-2.5 py-0.5 text-[11px] text-zinc-400">
+              {isAdmin && saveStatus === "saved" && (
+                <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-0.5 text-xs text-zinc-300">
                   Chat Saved
                 </span>
               )}
-              {isAdmin && pushEnabled && (
-                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-300">
-                  Push Alerts On
-                </span>
-              )}
             </div>
-            <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+            <p className="text-xs text-zinc-400 mt-1">
               {isAdmin
-                ? "Manage products, discounts, inventory, recent orders, and live sale notifications."
+                ? "Manage products, discounts, orders, saved chats, and live order notifications."
                 : "Search products, enter delivery details, choose COD or Card checkout, and order cleanly."}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setSavedChatsList(loadSavedChatsIndex());
-                setSavedChatsOpen(true);
-              }}
-              className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20 cursor-pointer"
-            >
-              Saved Chats ({savedChatsList.length})
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSavedChatsList(loadAdminSavedChats(isAdmin, userEmail));
+                  setSavedChatsOpen((prev) => !prev);
+                }}
+                className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+              >
+                Saved Chats ({savedChatsList.length})
+              </button>
+            )}
+
             {!isAdmin && (
               <button
                 type="button"
                 onClick={() => setShowAddressBox((prev) => !prev)}
-                className="rounded-xl border border-white/[0.1] bg-[#111916] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/40 hover:text-white cursor-pointer"
+                className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer"
               >
-                {showAddressBox
-                  ? "Hide Delivery & Payment"
-                  : "Delivery & Payment"}
+                Delivery &amp; Payment
               </button>
             )}
-            {isAdmin && !pushEnabled && (
+
+            {isAdmin && (
               <button
                 type="button"
-                onClick={() => void handleEnablePush()}
-                className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 cursor-pointer"
+                onClick={pushEnabled ? handleDisablePush : handleEnablePush}
+                className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer"
               >
-                Enable Push
+                {pushEnabled ? "Push Alerts: On" : "Enable Push Alerts"}
               </button>
             )}
-            {isAdmin && pushEnabled && (
-              <button
-                type="button"
-                onClick={handleDisablePush}
-                className="rounded-xl border border-white/[0.1] bg-[#111916] px-3.5 py-2 text-xs font-medium text-zinc-300 transition hover:border-emerald-500/40 hover:text-white cursor-pointer"
-              >
-                Mute Push
-              </button>
-            )}
+
             <button
               type="button"
-              onClick={handleClearChat}
-              className="rounded-xl border border-white/[0.1] bg-[#111916] px-3.5 py-2 text-xs font-medium text-zinc-300 transition hover:border-emerald-500/40 hover:text-white cursor-pointer"
+              onClick={handleClearCurrentChat}
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer"
             >
-              Clear Saved Chat
+              Clear Current Chat
             </button>
           </div>
-        </section>
+        </div>
 
-        {!isAdmin && showAddressBox && (
-          <form
-            ref={addressFormRef}
-            onSubmit={handleConfirmPendingOrder}
-            className="rounded-2xl border border-emerald-500/30 bg-[#0c1210] p-4 space-y-3 text-xs"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="font-semibold text-white">
-                {pendingOrderDraft
-                  ? `Delivery, Billing & Payment for "${pendingOrderDraft.productTitle}" (Qty: ${pendingOrderDraft.quantity})`
-                  : "Customer Billing, Shipping & Payment Details"}
-              </div>
-              {pendingOrderDraft && (
-                <button
-                  type="button"
-                  onClick={() => setPendingOrderDraft(null)}
-                  className="text-zinc-400 hover:text-white cursor-pointer"
-                >
-                  Cancel Order Draft
-                </button>
-              )}
-            </div>
-
-            {addressFormError && (
-              <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-red-200">
-                {addressFormError}
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-zinc-400">Payment Method:</span>
-              <button
-                type="button"
-                onClick={() => setPaymentMethod("cod")}
-                className={`rounded-xl px-3 py-1.5 font-medium transition cursor-pointer ${
-                  paymentMethod === "cod"
-                    ? "bg-emerald-500 text-zinc-950 font-semibold"
-                    : "border border-white/[0.1] bg-[#070b0a] text-zinc-300 hover:text-white"
-                }`}
-              >
-                Cash on Delivery (COD)
-              </button>
-              <button
-                type="button"
-                onClick={() => setPaymentMethod("card")}
-                className={`rounded-xl px-3 py-1.5 font-medium transition cursor-pointer ${
-                  paymentMethod === "card"
-                    ? "bg-emerald-500 text-zinc-950 font-semibold"
-                    : "border border-white/[0.1] bg-[#070b0a] text-zinc-300 hover:text-white"
-                }`}
-              >
-                Card (Shopify Checkout)
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="text"
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                placeholder="Full Name *"
-                className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-              />
-              <input
-                type="text"
-                value={customerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value)}
-                placeholder="Phone Number"
-                className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-              />
-              <input
-                type="text"
-                value={billingAddress1}
-                onChange={(e) => setBillingAddress1(e.target.value)}
-                placeholder="Billing Street Address *"
-                className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  value={billingCity}
-                  onChange={(e) => setBillingCity(e.target.value)}
-                  placeholder="Billing City *"
-                  className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={billingCountry}
-                  onChange={(e) => setBillingCountry(e.target.value)}
-                  placeholder="Billing Country *"
-                  className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-              <input
-                type="text"
-                value={shippingAddress1}
-                onChange={(e) => setShippingAddress1(e.target.value)}
-                placeholder="Shipping / Delivery Address (leave blank to match billing)"
-                className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  value={shippingCity}
-                  onChange={(e) => setShippingCity(e.target.value)}
-                  placeholder="Shipping City"
-                  className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={shippingCountry}
-                  onChange={(e) => setShippingCountry(e.target.value)}
-                  placeholder="Shipping Country"
-                  className="rounded-xl border border-white/[0.08] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {pendingOrderDraft && (
-              <div className="flex justify-end pt-1">
-                <button
-                  type="submit"
-                  className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
-                >
-                  Confirm & Place Order ({getPaymentLabel(paymentMethod)})
-                </button>
-              </div>
-            )}
-          </form>
-        )}
-
-        <section className="flex flex-wrap gap-2">
-          {!isAdmin ? (
-            <>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() =>
-                  void sendToAssistant("list products", {
-                    type: "list_products",
-                    role: "customer",
-                  })
-                }
-                className="rounded-xl border border-white/[0.09] bg-[#0c1210] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50 cursor-pointer"
-              >
-                Browse Products
-              </button>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => {
-                  setShowAddressBox(true);
-                  setTimeout(() => {
-                    addressFormRef.current?.scrollIntoView({
-                      behavior: "smooth",
-                      block: "nearest",
-                    });
-                  }, 50);
-                }}
-                className="rounded-xl border border-white/[0.09] bg-[#0c1210] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50 cursor-pointer"
-              >
-                Delivery & Payment
-              </button>
-            </>
-          ) : (
-            QUICK_ACTIONS.map((action) => (
-              <button
-                key={action.label}
-                type="button"
-                disabled={loading}
-                onClick={() =>
-                  void sendToAssistant(action.prompt, {
-                    type: action.type,
-                    query: action.query,
-                    role: "admin",
-                  })
-                }
-                className="rounded-xl border border-white/[0.09] bg-[#0c1210] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50 cursor-pointer"
-              >
-                {action.label}
-              </button>
-            ))
-          )}
-        </section>
-
-        {orderBanner && (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200 sm:text-sm">
-            <span>{orderBanner}</span>
-            <button
-              type="button"
-              onClick={() => setOrderBanner(null)}
-              className="text-emerald-300 hover:text-white cursor-pointer"
-            >
-              ✕
-            </button>
-          </div>
-        )}
-
-        <section className="flex h-[520px] flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#0c1210] p-4 sm:p-6">
-          <div className="flex-1 overflow-y-auto space-y-4 pr-1">
-            {messages.map((msg) => {
-              const isUser = msg.role === "user";
-              return (
-                <div
-                  key={msg.id}
-                  className={`flex ${isUser ? "justify-end" : "justify-start"}`}
-                >
-                  <div
-                    className={`max-w-[88%] rounded-2xl px-4 py-3 text-xs leading-relaxed sm:text-sm space-y-3 ${
-                      isUser
-                        ? "bg-emerald-500 text-zinc-950 font-medium"
-                        : "border border-white/[0.07] bg-[#111916] text-zinc-100"
-                    }`}
-                  >
-                    <p className="whitespace-pre-wrap">{msg.text}</p>
-
-                    {msg.products && msg.products.length > 0 && (
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                        {msg.products.map((prod) => {
-                          const variant = prod.variants?.[0];
-                          const priceVal = variant?.price;
-                          const compareVal = variant?.compare_at_price;
-                          return (
-                            <div
-                              key={prod.id}
-                              className="rounded-xl border border-white/[0.08] bg-[#070b0a] p-3 space-y-2"
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <span className="font-semibold text-white">
-                                  {prod.title}
-                                </span>
-                                <div className="text-right">
-                                  {priceVal && (
-                                    <span className="text-xs font-bold text-emerald-400">
-                                      ${priceVal}
-                                    </span>
-                                  )}
-                                  {compareVal && (
-                                    <span className="ml-1.5 text-[11px] line-through text-zinc-500">
-                                      ${compareVal}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                              {isAdmin && prod.status && (
-                                <div className="text-[11px] text-zinc-400">
-                                  Status: {prod.status}
-                                </div>
-                              )}
-                              <div className="flex flex-wrap gap-1.5 pt-1">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const draft: PendingOrderDraft = {
-                                      productId: prod.id,
-                                      productQuery: prod.title,
-                                      productTitle: prod.title,
-                                      quantity: 1,
-                                    };
-                                    if (!isAdmin) {
-                                      requestOrderWithAddress(draft);
-                                      return;
-                                    }
-                                    const { billingAddress, shippingAddress } =
-                                      buildBillingAndShipping();
-                                    void sendToAssistant(
-                                      `Order ${prod.title} qty 1`,
-                                      {
-                                        type: "purchase_order",
-                                        productId: prod.id,
-                                        productTitle: prod.title,
-                                        quantity: 1,
-                                        paymentMethod,
-                                        customerEmail: userEmail || undefined,
-                                        billingAddress,
-                                        shippingAddress,
-                                        role: "admin",
-                                      }
-                                    );
-                                  }}
-                                  className="flex-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 cursor-pointer"
-                                >
-                                  Order
-                                </button>
-                                {isAdmin && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => openProductEdit(prod)}
-                                      className="rounded-lg border border-white/[0.12] bg-[#111916] px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/40 hover:text-white cursor-pointer"
-                                    >
-                                      Edit
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        void sendToAssistant(
-                                          `Discount ${prod.id} by 20%`,
-                                          {
-                                            type: "apply_product_discount",
-                                            productId: prod.id,
-                                            percentOff: 20,
-                                            role: "admin",
-                                          }
-                                        )
-                                      }
-                                      className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20 cursor-pointer"
-                                    >
-                                      -20%
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setPendingDelete({
-                                          id: prod.id,
-                                          title: prod.title,
-                                        })
-                                      }
-                                      className="rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-300 transition hover:bg-red-500/20 cursor-pointer"
-                                    >
-                                      Delete
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {msg.orders && msg.orders.length > 0 && (
-                      <div className="space-y-2">
-                        {msg.orders.map((ord, idx) => (
-                          <div
-                            key={ord.id || idx}
-                            className="rounded-xl border border-white/[0.08] bg-[#070b0a] p-3 text-xs space-y-1"
-                          >
-                            <div className="flex items-center justify-between font-semibold text-white">
-                              <span>
-                                Order{" "}
-                                {ord.name ||
-                                  `#${ord.order_number || ord.id || idx + 1}`}
-                              </span>
-                              {ord.total_price && (
-                                <span className="text-emerald-400">
-                                  {ord.currency || "USD"} {ord.total_price}
-                                </span>
-                              )}
-                            </div>
-                            {ord.email && (
-                              <div className="text-zinc-400">
-                                Customer: {ord.email}
-                              </div>
-                            )}
-                            {ord.financial_status && (
-                              <div className="text-zinc-400">
-                                Status: {ord.financial_status}
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-
-            {loading && (
-              <div className="flex justify-start">
-                <div className="rounded-2xl border border-white/[0.07] bg-[#111916] px-4 py-2.5 text-xs text-zinc-400">
-                  Working on your request...
-                </div>
-              </div>
-            )}
-            <div ref={bottomRef} />
-          </div>
-
-          <form
-            onSubmit={handleFormSubmit}
-            className="mt-4 flex gap-2 border-t border-white/[0.08] pt-4"
-          >
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder={
-                isAdmin
-                  ? "Search products, view orders/overview, or say 'Order Shoes qty 1'..."
-                  : "Search products or say 'Order Shoes qty 1'..."
-              }
-              className="flex-1 rounded-xl border border-white/[0.08] bg-[#070b0a] px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={loading}
-              className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
-            >
-              Send
-            </button>
-          </form>
-        </section>
-      </div>
-
-      {/* Saved / Previous Chats Modal */}
-      {savedChatsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl border border-white/[0.1] bg-[#0c1210] p-6 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
-              <h2 className="text-base font-bold text-white">
-                Saved & Previous Chats
-              </h2>
+        {/* Admin-Only Saved Chats Panel (View & Delete) */}
+        {isAdmin && savedChatsOpen && (
+          <div className="rounded-xl border border-zinc-800 bg-[#080d0b] p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-zinc-200">
+                Admin Saved Chats ({savedChatsList.length})
+              </span>
               <button
                 type="button"
                 onClick={() => setSavedChatsOpen(false)}
-                className="rounded-lg px-2 py-1 text-xs text-zinc-400 hover:bg-white/[0.06] hover:text-white cursor-pointer"
+                className="text-xs text-zinc-400 hover:text-white cursor-pointer"
               >
-                ✕
+                Close
               </button>
             </div>
 
             {savedChatsList.length === 0 ? (
               <p className="text-xs text-zinc-400">
-                No saved conversations found yet.
+                No saved admin chats yet.
               </p>
             ) : (
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 {savedChatsList.map((entry) => (
                   <div
                     key={entry.key}
-                    className="rounded-xl border border-white/[0.08] bg-[#111916] p-3.5 space-y-1.5 text-xs"
+                    className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800/80 bg-[#0c1210] px-3 py-2"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-white">
-                        {entry.label}
-                      </span>
-                      <span className="text-[11px] text-zinc-400">
-                        {entry.updatedAt} • {entry.messages.length} msgs
-                      </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-white">
+                        {entry.preview}
+                      </p>
+                      <p className="text-[11px] text-zinc-400">
+                        {entry.label} • {entry.updatedAt}
+                      </p>
                     </div>
-                    <p className="text-zinc-300 line-clamp-2">{entry.preview}</p>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenSavedChat(entry)}
-                      className="mt-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
-                    >
-                      View Chat
-                    </button>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMessages(entry.messages);
+                          setSavedChatsOpen(false);
+                        }}
+                        className="rounded-md bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                      >
+                        View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSavedChatsList(
+                            deleteAdminChatEntry(
+                              isAdmin,
+                              userEmail,
+                              entry.key
+                            )
+                          )
+                        }
+                        className="rounded-md bg-rose-500/15 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
             )}
           </div>
+        )}
+
+        {/* Quick Actions */}
+        <div className="flex flex-wrap gap-2">
+          {QUICK_ACTIONS.map((qa) => (
+            <button
+              key={qa.label}
+              type="button"
+              onClick={() =>
+                void sendToAssistant(
+                  qa.prompt,
+                  qa.query
+                    ? { type: qa.type, query: qa.query }
+                    : { type: qa.type }
+                )
+              }
+              className="rounded-lg border border-zinc-800 bg-[#080d0b] px-3 py-1.5 text-xs text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-300 cursor-pointer"
+            >
+              {qa.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Customer Address & Payment Box */}
+        {!isAdmin && showAddressBox && (
+          <form
+            ref={addressFormRef}
+            onSubmit={handleConfirmPendingOrder}
+            className="rounded-xl border border-zinc-800 bg-[#080d0b] p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-semibold text-white">
+                {pendingOrderDraft
+                  ? `Confirm Order: ${pendingOrderDraft.productTitle} (Qty ${pendingOrderDraft.quantity})`
+                  : "Delivery & Payment Details"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddressBox(false);
+                  setPendingOrderDraft(null);
+                  setAddressFormError(null);
+                }}
+                className="text-xs text-zinc-400 hover:text-white cursor-pointer"
+              >
+                Hide
+              </button>
+            </div>
+
+            {addressFormError && (
+              <p className="text-xs text-rose-300">{addressFormError}</p>
+            )}
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <input
+                type="text"
+                placeholder="Full Name *"
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                className="rounded-lg border border-zinc-800 bg-[#0c1210] px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                placeholder="Phone Number"
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                className="rounded-lg border border-zinc-800 bg-[#0c1210] px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                placeholder="Billing Street Address *"
+                value={billingAddress1}
+                onChange={(e) => setBillingAddress1(e.target.value)}
+                className="rounded-lg border border-zinc-800 bg-[#0c1210] px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                placeholder="Billing City *"
+                value={billingCity}
+                onChange={(e) => setBillingCity(e.target.value)}
+                className="rounded-lg border border-zinc-800 bg-[#0c1210] px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                placeholder="Billing Country *"
+                value={billingCountry}
+                onChange={(e) => setBillingCountry(e.target.value)}
+                className="rounded-lg border border-zinc-800 bg-[#0c1210] px-3 py-2 text-xs text-white"
+              />
+              <select
+                value={paymentMethod}
+                onChange={(e) =>
+                  setPaymentMethod(e.target.value as PaymentMethodChoice)
+                }
+                className="rounded-lg border border-zinc-800 bg-[#0c1210] px-3 py-2 text-xs text-white"
+              >
+                <option value="cod">Cash on Delivery (COD)</option>
+                <option value="card">Card (Shopify Checkout)</option>
+              </select>
+              <input
+                type="text"
+                placeholder="Shipping Address (optional if same)"
+                value={shippingAddress1}
+                onChange={(e) => setShippingAddress1(e.target.value)}
+                className="rounded-lg border border-zinc-800 bg-[#0c1210] px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                placeholder="Shipping City (optional)"
+                value={shippingCity}
+                onChange={(e) => setShippingCity(e.target.value)}
+                className="rounded-lg border border-zinc-800 bg-[#0c1210] px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                placeholder="Shipping Country (optional)"
+                value={shippingCountry}
+                onChange={(e) => setShippingCountry(e.target.value)}
+                className="rounded-lg border border-zinc-800 bg-[#0c1210] px-3 py-2 text-xs text-white sm:col-span-2"
+              />
+            </div>
+
+            {pendingOrderDraft && (
+              <button
+                type="submit"
+                className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+              >
+                Place Order Now
+              </button>
+            )}
+          </form>
+        )}
+      </section>
+
+      {orderBanner && (
+        <div className="flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-950/30 px-4 py-2.5 text-xs text-emerald-200">
+          <span>{orderBanner}</span>
+          <button
+            type="button"
+            onClick={() => setOrderBanner(null)}
+            className="text-emerald-300 hover:text-white cursor-pointer"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
-      {/* Full Admin Product Editor Modal */}
-      {isAdmin && editingProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <form
-            onSubmit={handleSaveEdit}
-            className="w-full max-w-lg rounded-2xl border border-white/[0.1] bg-[#0c1210] p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+      {/* Messages Feed */}
+      <section className="rounded-2xl border border-zinc-800 bg-[#0c1210] p-4 sm:p-6 space-y-4 min-h-[340px]">
+        {messages.map((m) => (
+          <div
+            key={m.id}
+            className={`space-y-3 ${
+              m.role === "user" ? "flex flex-col items-end" : ""
+            }`}
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-white">
-                Edit Product #{editingProduct.id}
-              </h2>
-              <div className="flex gap-1.5">
-                {[10, 15, 20, 25].map((pct) => (
-                  <button
-                    key={pct}
-                    type="button"
-                    onClick={() => handleApplyPercentInEditor(pct)}
-                    className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+            <div
+              className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm ${
+                m.role === "user"
+                  ? "bg-emerald-500 text-zinc-950 font-medium"
+                  : "bg-[#080d0b] border border-zinc-800 text-zinc-100"
+              }`}
+            >
+              {m.text}
+            </div>
+
+            {Array.isArray(m.products) && m.products.length > 0 && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 w-full">
+                {m.products.map((prod) => {
+                  const price = prod.variants?.[0]?.price || "N/A";
+                  return (
+                    <div
+                      key={String(prod.id)}
+                      className="rounded-xl border border-zinc-800 bg-[#080d0b] p-4 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-sm font-semibold text-white">
+                          {prod.title}
+                        </h3>
+                        <span className="rounded bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300">
+                          {prod.status || "active"}
+                        </span>
+                      </div>
+                      <p className="text-xs text-emerald-300 font-medium">
+                        Price: ${price}
+                      </p>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {!isAdmin ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              requestOrderWithAddress({
+                                productId: prod.id,
+                                productTitle: prod.title,
+                                quantity: 1,
+                              })
+                            }
+                            className="rounded-lg bg-emerald-500 px-3 py-1 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+                          >
+                            Order Now
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startEditing(prod)}
+                              className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void sendToAssistant(
+                                  `Discount ${prod.id} by 20%`,
+                                  {
+                                    type: "apply_product_discount",
+                                    productId: prod.id,
+                                    percentOff: 20,
+                                    role: "admin",
+                                  }
+                                )
+                              }
+                              className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-amber-300 hover:bg-zinc-800 cursor-pointer"
+                            >
+                              -20%
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingDelete({
+                                  id: prod.id,
+                                  title: prod.title,
+                                })
+                              }
+                              className="rounded-lg border border-rose-500/30 bg-rose-950/30 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-950/50 cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {Array.isArray(m.orders) && m.orders.length > 0 && (
+              <div className="space-y-2 w-full">
+                {m.orders.map((ord, idx) => (
+                  <div
+                    key={String(ord.id || ord.name || idx)}
+                    className="rounded-xl border border-zinc-800 bg-[#080d0b] p-3 text-xs text-zinc-300 flex flex-wrap items-center justify-between gap-2"
                   >
-                    -{pct}%
-                  </button>
+                    <span>
+                      <strong className="text-white">
+                        {ord.name || `#${ord.order_number || idx + 1}`}
+                      </strong>{" "}
+                      — {ord.email || "Customer"}
+                    </span>
+                    <span className="text-emerald-300 font-medium">
+                      {ord.currency || ""} {ord.total_price || "0.00"} (
+                      {ord.financial_status || "paid"})
+                    </span>
+                  </div>
                 ))}
               </div>
-            </div>
+            )}
+          </div>
+        ))}
+        <div ref={bottomRef} />
+      </section>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div className="sm:col-span-2">
-                <label className="block text-zinc-400 mb-1">Title</label>
-                <input
-                  type="text"
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  className="w-full rounded-xl border border-white/[0.1] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-zinc-400 mb-1">
-                  Sale / Current Price
-                </label>
-                <input
-                  type="text"
-                  value={editPrice}
-                  onChange={(e) => setEditPrice(e.target.value)}
-                  className="w-full rounded-xl border border-white/[0.1] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-zinc-400 mb-1">
-                  Compare-at Price (Original)
-                </label>
-                <input
-                  type="text"
-                  value={editCompareAtPrice}
-                  onChange={(e) => setEditCompareAtPrice(e.target.value)}
-                  placeholder="e.g. 99.99"
-                  className="w-full rounded-xl border border-white/[0.1] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-zinc-400 mb-1">
-                  Stock Quantity
-                </label>
-                <input
-                  type="text"
-                  value={editInventory}
-                  onChange={(e) => setEditInventory(e.target.value)}
-                  placeholder="e.g. 25"
-                  className="w-full rounded-xl border border-white/[0.1] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-zinc-400 mb-1">Status</label>
-                <select
-                  value={editStatus}
-                  onChange={(e) =>
-                    setEditStatus(
-                      e.target.value as "active" | "draft" | "archived"
-                    )
-                  }
-                  className="w-full rounded-xl border border-white/[0.1] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-                >
-                  <option value="active">active</option>
-                  <option value="draft">draft</option>
-                  <option value="archived">archived</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-zinc-400 mb-1">Product Type</label>
-                <input
-                  type="text"
-                  value={editProductType}
-                  onChange={(e) => setEditProductType(e.target.value)}
-                  className="w-full rounded-xl border border-white/[0.1] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-zinc-400 mb-1">Vendor</label>
-                <input
-                  type="text"
-                  value={editVendor}
-                  onChange={(e) => setEditVendor(e.target.value)}
-                  className="w-full rounded-xl border border-white/[0.1] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-zinc-400 mb-1">Tags</label>
-                <input
-                  type="text"
-                  value={editTags}
-                  onChange={(e) => setEditTags(e.target.value)}
-                  placeholder="sale, featured, winter"
-                  className="w-full rounded-xl border border-white/[0.1] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-zinc-400 mb-1">Description</label>
-                <textarea
-                  rows={3}
-                  value={editDescription}
-                  onChange={(e) => setEditDescription(e.target.value)}
-                  className="w-full rounded-xl border border-white/[0.1] bg-[#070b0a] px-3 py-2 text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-            </div>
+      {/* Input Bar */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void sendToAssistant(input);
+          setInput("");
+        }}
+        className="flex gap-2"
+      >
+        <input
+          type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder={
+            isAdmin
+              ? "Ask about overview, products, orders, drafts, or discount..."
+              : "Search products or type 'Order Product Name qty 1'..."
+          }
+          className="flex-1 rounded-xl border border-zinc-800 bg-[#0c1210] px-4 py-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+        />
+        <button
+          type="submit"
+          disabled={loading}
+          className="rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+        >
+          {loading ? "Sending..." : "Send"}
+        </button>
+      </form>
 
-            <div className="flex gap-2 pt-2">
-              <button
-                type="submit"
-                className="flex-1 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+      {/* Admin Edit Modal */}
+      {isAdmin && editingProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <form
+            onSubmit={handleSaveProductEdit}
+            className="w-full max-w-lg rounded-2xl border border-zinc-800 bg-[#0c1210] p-6 space-y-3"
+          >
+            <h2 className="text-base font-bold text-white">
+              Edit Product: {editingProduct.title}
+            </h2>
+            <input
+              type="text"
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              placeholder="Title"
+              className="w-full rounded-lg border border-zinc-800 bg-[#080d0b] px-3 py-2 text-xs text-white"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={editPrice}
+                onChange={(e) => setEditPrice(e.target.value)}
+                placeholder="Price"
+                className="rounded-lg border border-zinc-800 bg-[#080d0b] px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                value={editCompareAtPrice}
+                onChange={(e) => setEditCompareAtPrice(e.target.value)}
+                placeholder="Compare at price"
+                className="rounded-lg border border-zinc-800 bg-[#080d0b] px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                value={editInventory}
+                onChange={(e) => setEditInventory(e.target.value)}
+                placeholder="Inventory qty"
+                className="rounded-lg border border-zinc-800 bg-[#080d0b] px-3 py-2 text-xs text-white"
+              />
+              <select
+                value={editStatus}
+                onChange={(e) =>
+                  setEditStatus(
+                    e.target.value as "active" | "draft" | "archived"
+                  )
+                }
+                className="rounded-lg border border-zinc-800 bg-[#080d0b] px-3 py-2 text-xs text-white"
               >
-                Save All Changes
-              </button>
+                <option value="active">active</option>
+                <option value="draft">draft</option>
+                <option value="archived">archived</option>
+              </select>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setEditingProduct(null)}
-                className="flex-1 rounded-xl border border-white/[0.1] bg-[#111916] px-4 py-2 text-xs font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 cursor-pointer"
               >
                 Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 cursor-pointer"
+              >
+                Save Changes
               </button>
             </div>
           </form>
         </div>
       )}
 
+      {/* Admin Delete Confirmation Modal */}
       {isAdmin && pendingDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-red-500/40 bg-[#0c1210] p-6 shadow-2xl space-y-4">
-            <h2 className="text-base font-bold text-white">
-              Confirm Delete Product
-            </h2>
-            <p className="text-xs text-zinc-300 sm:text-sm">
-              Permanently delete{" "}
-              <span className="font-semibold text-white">
-                &ldquo;{pendingDelete.title}&rdquo;
-              </span>{" "}
-              (#{pendingDelete.id})?
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-[#0c1210] p-6 space-y-4">
+            <h2 className="text-base font-bold text-white">Delete Product?</h2>
+            <p className="text-xs text-zinc-300">
+              Delete &ldquo;{pendingDelete.title}&rdquo; from your store?
             </p>
-            <div className="flex gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => void handleConfirmDelete()}
-                className="flex-1 rounded-xl bg-red-500 px-4 py-2 text-xs font-semibold text-white hover:bg-red-400 cursor-pointer"
-              >
-                Delete Product
-              </button>
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setPendingDelete(null)}
-                className="flex-1 rounded-xl border border-white/[0.1] bg-[#111916] px-4 py-2 text-xs font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 cursor-pointer"
               >
                 Cancel
               </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDelete()}
+                className="rounded-lg bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white cursor-pointer"
+              >
+                Delete
+              </button>
             </div>
           </div>
         </div>
       )}
 
+      {/* Order Confirmation Popup */}
       {orderPopup && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-emerald-500/40 bg-[#0c1210] p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between border-b border-white/[0.08] pb-3">
-              <div>
-                <span className="inline-block rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                  Order Placed
-                </span>
-                <h2 className="mt-1.5 text-lg font-bold text-white">
-                  Order Confirmation
-                  {orderPopup.orderNumber ? ` #${orderPopup.orderNumber}` : ""}
-                </h2>
-              </div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-emerald-500/30 bg-[#0c1210] p-6 space-y-3">
+            <h2 className="text-base font-bold text-emerald-300">
+              Order Confirmed
+            </h2>
+            <p className="text-xs text-zinc-200">{orderPopup.title}</p>
+            {orderPopup.orderNumber && (
+              <p className="text-xs text-zinc-400">
+                Order: {orderPopup.orderNumber}
+              </p>
+            )}
+            {orderPopup.total && (
+              <p className="text-xs text-zinc-300">Total: {orderPopup.total}</p>
+            )}
+            {orderPopup.paymentMethod && (
+              <p className="text-xs text-zinc-400">
+                Payment: {orderPopup.paymentMethod}
+              </p>
+            )}
+            {orderPopup.shippingAddress &&
+              formatAddressLine(orderPopup.shippingAddress) && (
+                <p className="text-xs text-zinc-400">
+                  Ship to: {formatAddressLine(orderPopup.shippingAddress)}
+                </p>
+              )}
+            {orderPopup.checkoutUrl && (
+              <a
+                href={orderPopup.checkoutUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-block rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950"
+              >
+                Open Checkout
+              </a>
+            )}
+            <div className="pt-2 flex justify-end">
               <button
                 type="button"
                 onClick={() => setOrderPopup(null)}
-                className="rounded-lg px-2 py-1 text-sm text-zinc-400 hover:bg-white/[0.06] hover:text-white cursor-pointer"
+                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-white cursor-pointer"
               >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-2 rounded-xl border border-white/[0.07] bg-[#111916] p-4 text-xs sm:text-sm">
-              <div className="flex justify-between gap-2">
-                <span className="text-zinc-400">Item</span>
-                <span className="font-semibold text-white text-right">
-                  {orderPopup.title}
-                </span>
-              </div>
-              {orderPopup.quantity !== undefined && (
-                <div className="flex justify-between gap-2">
-                  <span className="text-zinc-400">Quantity</span>
-                  <span className="text-zinc-200">{orderPopup.quantity}</span>
-                </div>
-              )}
-              {orderPopup.total && (
-                <div className="flex justify-between gap-2">
-                  <span className="text-zinc-400">Total</span>
-                  <span className="font-bold text-emerald-400">
-                    {orderPopup.total}
-                  </span>
-                </div>
-              )}
-              {orderPopup.paymentMethod && (
-                <div className="flex justify-between gap-2">
-                  <span className="text-zinc-400">Payment</span>
-                  <span className="text-zinc-200 text-right">
-                    {orderPopup.paymentMethod}
-                  </span>
-                </div>
-              )}
-              {orderPopup.customerEmail && (
-                <div className="flex justify-between gap-2">
-                  <span className="text-zinc-400">Customer</span>
-                  <span className="text-zinc-200 text-right">
-                    {orderPopup.customerEmail}
-                  </span>
-                </div>
-              )}
-              {formatAddressLine(orderPopup.billingAddress) && (
-                <div className="flex justify-between gap-2">
-                  <span className="text-zinc-400">Billing Address</span>
-                  <span className="text-zinc-200 text-right max-w-[230px]">
-                    {formatAddressLine(orderPopup.billingAddress)}
-                  </span>
-                </div>
-              )}
-              {formatAddressLine(orderPopup.shippingAddress) && (
-                <div className="flex justify-between gap-2">
-                  <span className="text-zinc-400">Shipping Address</span>
-                  <span className="text-zinc-200 text-right max-w-[230px]">
-                    {formatAddressLine(orderPopup.shippingAddress)}
-                  </span>
-                </div>
-              )}
-              {orderPopup.createdAt && (
-                <div className="flex justify-between gap-2">
-                  <span className="text-zinc-400">Time</span>
-                  <span className="text-zinc-400">{orderPopup.createdAt}</span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-2 sm:flex-row">
-              {orderPopup.checkoutUrl && (
-                <a
-                  href={orderPopup.checkoutUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex-1 rounded-xl bg-emerald-500 px-4 py-2.5 text-center text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 sm:text-sm"
-                >
-                  Complete Checkout
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={() => setOrderPopup(null)}
-                className="flex-1 rounded-xl border border-white/[0.1] bg-[#111916] px-4 py-2.5 text-xs font-semibold text-zinc-200 transition hover:border-emerald-500/40 hover:text-white cursor-pointer sm:text-sm"
-              >
-                Done
+                Close
               </button>
             </div>
           </div>
         </div>
       )}
 
+      {/* Admin New Sale Alert Popup */}
       {isAdmin && ownerSalePopup && (
-        <div className="fixed bottom-5 right-5 z-50 w-full max-w-sm rounded-2xl border border-emerald-400/50 bg-[#0c1210] p-5 shadow-2xl space-y-3">
-          <div className="flex items-start justify-between gap-2 border-b border-white/[0.08] pb-2.5">
-            <div>
-              <span className="inline-block rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
-                Store Owner Alert
-              </span>
-              <h3 className="mt-1 text-base font-bold text-white">
-                Someone Bought Your Product!
-              </h3>
-            </div>
+        <div className="fixed bottom-4 right-4 z-50 w-full max-w-sm rounded-2xl border border-emerald-500/40 bg-[#0c1210] p-4 shadow-2xl space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-emerald-300">
+              New Store Order Alert
+            </span>
             <button
               type="button"
               onClick={() => setOwnerSalePopup(null)}
-              className="rounded-lg px-2 py-1 text-xs text-zinc-400 hover:bg-white/[0.06] hover:text-white cursor-pointer"
+              className="text-xs text-zinc-400 hover:text-white cursor-pointer"
             >
-              ✕
+              Close
             </button>
           </div>
-
-          <div className="space-y-1.5 rounded-xl border border-white/[0.07] bg-[#111916] p-3.5 text-xs">
-            <div className="flex justify-between gap-2">
-              <span className="text-zinc-400">Product</span>
-              <span className="font-semibold text-white text-right">
-                {ownerSalePopup.productTitle}
-              </span>
-            </div>
-            {ownerSalePopup.orderNumber && (
-              <div className="flex justify-between gap-2">
-                <span className="text-zinc-400">Order</span>
-                <span className="font-semibold text-emerald-300">
-                  {String(ownerSalePopup.orderNumber).startsWith("#")
-                    ? ownerSalePopup.orderNumber
-                    : `#${ownerSalePopup.orderNumber}`}
-                </span>
-              </div>
-            )}
-            {ownerSalePopup.quantity !== undefined && (
-              <div className="flex justify-between gap-2">
-                <span className="text-zinc-400">Qty Sold</span>
-                <span className="text-zinc-200">{ownerSalePopup.quantity}</span>
-              </div>
-            )}
-            {ownerSalePopup.total && (
-              <div className="flex justify-between gap-2">
-                <span className="text-zinc-400">Sale Total</span>
-                <span className="font-bold text-emerald-400">
-                  {ownerSalePopup.total}
-                </span>
-              </div>
-            )}
-            {ownerSalePopup.paymentMethod && (
-              <div className="flex justify-between gap-2">
-                <span className="text-zinc-400">Payment</span>
-                <span className="text-zinc-300 text-right">
-                  {ownerSalePopup.paymentMethod}
-                </span>
-              </div>
-            )}
-            {ownerSalePopup.customerEmail && (
-              <div className="flex justify-between gap-2">
-                <span className="text-zinc-400">Buyer</span>
-                <span className="text-zinc-300 truncate max-w-[190px]">
-                  {ownerSalePopup.customerEmail}
-                </span>
-              </div>
-            )}
-            {formatAddressLine(ownerSalePopup.billingAddress) && (
-              <div className="flex justify-between gap-2">
-                <span className="text-zinc-400">Billing</span>
-                <span className="text-zinc-300 text-right max-w-[190px]">
-                  {formatAddressLine(ownerSalePopup.billingAddress)}
-                </span>
-              </div>
-            )}
-            {formatAddressLine(ownerSalePopup.shippingAddress) && (
-              <div className="flex justify-between gap-2">
-                <span className="text-zinc-400">Shipping</span>
-                <span className="text-zinc-300 text-right max-w-[190px]">
-                  {formatAddressLine(ownerSalePopup.shippingAddress)}
-                </span>
-              </div>
-            )}
-            {ownerSalePopup.createdAt && (
-              <div className="flex justify-between gap-2">
-                <span className="text-zinc-400">Time</span>
-                <span className="text-zinc-400">{ownerSalePopup.createdAt}</span>
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setOwnerSalePopup(null)}
-            className="w-full rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 cursor-pointer"
-          >
-            Got It
-          </button>
+          <p className="text-xs text-white font-medium">
+            {ownerSalePopup.productTitle}
+          </p>
+          <p className="text-[11px] text-zinc-400">
+            {ownerSalePopup.customerEmail || "Customer"} •{" "}
+            {ownerSalePopup.total || ""} • {ownerSalePopup.paymentMethod || ""}
+          </p>
         </div>
       )}
     </main>
