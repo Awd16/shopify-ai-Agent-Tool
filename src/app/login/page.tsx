@@ -77,7 +77,7 @@ export default function LoginPage() {
         <div className="text-center space-y-1">
           <h1 className="text-2xl font-bold text-white">Login</h1>
           <p className="text-xs text-zinc-400">
-            Sign in to save your JWT token and open your dashboard
+            Sign in to your account to continue.
           </p>
         </div>
 
